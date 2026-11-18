@@ -183,8 +183,17 @@ extern char *hw_text;
 #define DRIVE2_MAX_FREQ     2100000000ULL           // LO drive 2
 #define LOW_SHIFT_FREQ      2000000ULL              // shift IF to avoid zero Hz within IF
 
-#define USE_SHIFT2_RBW  8500        // shift2_level_offset rbw
-#define USE_SHIFT1_RBW  6000        // shift1_level_offset rbw
+// IF filter level curve, measured by the level calibration: level at IF1 + k x BPF_CURVE_STEP relative to IF1, k = 0..8
+// for -4..+4, in 0.1 dB. config.bpf_curve replaced three floats: the nine values sit in bytes 0-2, 4-6 and 8-10, the
+// former exponent bytes 3, 7 and 11 hold 1, 2 and 3 when the curve was measured. A float of a level offset never has
+// such an exponent byte (0 or 0x3C..0x42, 0xBC..0xC2), so a never-calibrated unit never matches, and an older firmware
+// reads three tiny positive floats.
+#define BPF_CURVE_POINTS    9
+#define BPF_CURVE_STEP      250000
+#define BPF_CURVE_BYTE(k)   ((k) + (k) / 3)
+#define bpf_curve_valid()   (config.bpf_curve[3] == 1 && config.bpf_curve[7] == 2 && config.bpf_curve[11] == 3)
+#define bpf_curve_set_valid() (config.bpf_curve[3] = 1, config.bpf_curve[7] = 2, config.bpf_curve[11] = 3)
+#define bpf_curve_clear()   (config.bpf_curve[3] = 0)
 #ifdef __NEW_SWITCHES__
 #define DIRECT_START config.direct_start
 #define DIRECT_STOP  config.direct_stop
@@ -872,9 +881,8 @@ typedef struct config {
   float lna_level_offset;
   float harmonic_level_offset;
   float harmonic_lna_level_offset;
-  float shift_level_offset;
-  float shift1_level_offset;
-  float shift2_level_offset;
+  int8_t   bpf_curve[12];                   // IF filter level curve and its validity bytes, see BPF_CURVE_BYTE; replaced the
+                                            // floats shift_level_offset, shift1_level_offset and shift2_level_offset
   float shift3_level_offset;
   float shift4_level_offset;
   float drive1_level_offset;

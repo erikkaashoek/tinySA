@@ -485,7 +485,7 @@ VNA_SHELL_FUNCTION(cmd_leveloffset)
 {
   //                                     0    1      2
 #ifdef TINYSA4
-  static const char cmd_mode_list[] = "low|switch|receive_switch|out_switch|lna|harmonic|shift|shift1|shift2|shift3|shift4|drive1|drive2|drive3|direct|direct_lna|ultra|ultra_lna|harmonic_lna|adf|direct_output|low_output";
+  static const char cmd_mode_list[] = "low|switch|receive_switch|out_switch|lna|harmonic|shift3|shift4|drive1|drive2|drive3|direct|direct_lna|ultra|ultra_lna|harmonic_lna|adf|direct_output|low_output";
 #else
   static const char cmd_mode_list[] = "low|high|switch|receive_switch";
 #endif
@@ -508,9 +508,6 @@ VNA_SHELL_FUNCTION(cmd_leveloffset)
     shell_printf(p, "lna",          config.lna_level_offset);
     shell_printf(p, "harmonic",     config.harmonic_level_offset);
     shell_printf(p, "harmonic_lna", config.harmonic_lna_level_offset);
-    shell_printf(p, "shift",        config.shift_level_offset);
-    shell_printf(p, "shift1",       config.shift1_level_offset);
-    shell_printf(p, "shift2",       config.shift2_level_offset);
     shell_printf(p, "shift3",       config.shift3_level_offset);
     shell_printf(p, "shift4",       config.shift4_level_offset);
     shell_printf(p, "drive1",       config.drive1_level_offset);
@@ -522,6 +519,10 @@ VNA_SHELL_FUNCTION(cmd_leveloffset)
     shell_printf(p, "ultra_lna",    config.ultra_lna_level_offset);
     shell_printf(p, "adf",          config.adf_level_offset);
     shell_printf(p, "direct_output",config.direct_level_output_offset);
+    shell_printf("bpf_curve");                      // IF filter level at IF1 - 1 MHz .. IF1 + 1 MHz in 0.1 dB steps
+    for (int k = 0; k < BPF_CURVE_POINTS; k++)
+      shell_printf(" %d", config.bpf_curve[BPF_CURVE_BYTE(k)]);
+    shell_printf(bpf_curve_valid() ? "\r\n" : " not calibrated\r\n");
 #endif
     return;
   }
@@ -547,22 +548,19 @@ VNA_SHELL_FUNCTION(cmd_leveloffset)
       case 3: config.out_switch_offset = v; break;
       case 4: config.lna_level_offset = v; break;
       case 5: config.harmonic_level_offset = v; break;
-      case 6: config.shift_level_offset = v; break;
-      case 7: config.shift1_level_offset = v; break;
-      case 8: config.shift2_level_offset = v; break;
-      case 9: config.shift3_level_offset = v; break;
-      case 10: config.shift4_level_offset = v; break;
-      case 11: config.drive1_level_offset = v; break;
-      case 12: config.drive2_level_offset = v; break;
-      case 13: config.drive3_level_offset = v; break;
-      case 14: config.direct_level_offset = v; break;
-      case 15: config.direct_lna_level_offset = v; break;
-      case 16: config.ultra_level_offset = v; break;
-      case 17: config.ultra_lna_level_offset = v; break;
-      case 18: config.harmonic_lna_level_offset = v; break;
-      case 19: config.adf_level_offset = v; break;
-      case 20: config.direct_level_output_offset = v; break;
-      case 21: config.low_level_output_offset = v; break;
+      case 6: config.shift3_level_offset = v; break;
+      case 7: config.shift4_level_offset = v; break;
+      case 8: config.drive1_level_offset = v; break;
+      case 9: config.drive2_level_offset = v; break;
+      case 10: config.drive3_level_offset = v; break;
+      case 11: config.direct_level_offset = v; break;
+      case 12: config.direct_lna_level_offset = v; break;
+      case 13: config.ultra_level_offset = v; break;
+      case 14: config.ultra_lna_level_offset = v; break;
+      case 15: config.harmonic_lna_level_offset = v; break;
+      case 16: config.adf_level_offset = v; break;
+      case 17: config.direct_level_output_offset = v; break;
+      case 18: config.low_level_output_offset = v; break;
 #endif
       default: goto usage;
     }
@@ -745,6 +743,9 @@ VNA_SHELL_FUNCTION(cmd_if1)
     if (a!= 0 &&( a < (f - (freq_t)80000000) || a>(f + (freq_t)80000000)))
       goto usage;
     config.frequency_IF1 = a;
+#ifdef TINYSA4
+    bpf_curve_clear();                      // the filter curve is relative to the calibrated IF1
+#endif
     config_save();
   }
 }
