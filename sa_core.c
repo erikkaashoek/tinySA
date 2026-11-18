@@ -3247,9 +3247,12 @@ freq_t spur_IF = static_spur_IF;
 // nominal IF, shift an IF shift on top of that, ks = kc - k1.
 #define SI4468_LOW_IF       468750          // Si4468 receiver IF: 30 MHz / 64
 // Largest IF shift, upward only: the nominal IF sits 0.5 MHz below the filter centre, so a move up stays inside the
-// filter with IF1 0.5 MHz off. With the filter curve calibrated the IF1 is known and the move may reach the upper
-// filter edge, which the curve corrects; that clears the families at RBW 600k and 850k too.
-#define SPUR_SHIFT_MAX      (bpf_curve_valid() ? 1500000 : 900000)
+// filter with IF1 0.5 MHz off. With the filter curve calibrated the move may go as far as the curve stays within
+// 1.5 dB of IF1 (set in fill_spur_table): there the curve corrects the level within 0.5 dB at every RBW, further
+// down the slope a wide RBW reads 1-2 dB off the curve (bench 2026-11-18, ZS405 at 850k). On calibrated units
+// that clears the families at RBW 600k and 850k too.
+#define SPUR_SHIFT_DEFAULT  900000
+static int32_t spur_shift_max = SPUR_SHIFT_DEFAULT;
 enum { SPUR_A4, SPUR_C3M, SPUR_C3P, SPUR_B2, SPUR_A3, SPUR_B5, SPUR_FAMILIES };   // 266.95, 355.78, 356.10, 533.91, 712.50, 1603.60 MHz
 static uint32_t spur_family_freq[SPUR_FAMILIES];
 static uint32_t spur_family_lo[SPUR_FAMILIES], spur_family_hi[SPUR_FAMILIES];   // inputs that can put a product within D
@@ -3395,9 +3398,23 @@ void fill_spur_table(void)
     spur_family_freq[SPUR_B2]  = (corr_IF - 4*SI4468_LOW_IF)/2;
     spur_family_freq[SPUR_A3]  = (2*corr_IF - 4*SI4468_LOW_IF)/3;
     spur_family_freq[SPUR_B5]  = (3*corr_IF - 4*SI4468_LOW_IF)/2;
+    spur_shift_max = SPUR_SHIFT_DEFAULT;
+    if (bpf_curve_valid()) {              // up to where the filter curve stays within 1.5 dB of IF1, from the nominal IF
+      int k = (int32_t)(corr_IF - config.frequency_IF1) / BPF_CURVE_STEP + BPF_CURVE_POINTS / 2;   // curve index of the nominal
+      int j = k;
+      while (j < BPF_CURVE_POINTS - 1 && config.bpf_curve[BPF_CURVE_BYTE(j + 1)] >= -15)
+        j++;
+      int32_t sm = (j - k) * BPF_CURVE_STEP;
+      if (j < BPF_CURVE_POINTS - 1) {     // plus the part of the next step down to -1.5 dB
+        int a = config.bpf_curve[BPF_CURVE_BYTE(j)], b = config.bpf_curve[BPF_CURVE_BYTE(j + 1)];
+        if (a > b)
+          sm += (a + 15) * BPF_CURVE_STEP / (a - b);
+      }
+      spur_shift_max = (sm < 450000 ? 450000 : sm > 1500000 ? 1500000 : sm);
+    }
     int32_t D = spur_family_D();
     for (int i = 0; i < SPUR_FAMILIES; i++) {
-      uint32_t w = (D + spur_family_ks[i] * SPUR_SHIFT_MAX) / spur_family_k1[i] + 250000;  // also with the largest IF shift
+      uint32_t w = (D + spur_family_ks[i] * spur_shift_max) / spur_family_k1[i] + 250000;  // also with the largest IF shift
       spur_family_lo[i] = spur_family_freq[i] - w;
       spur_family_hi[i] = spur_family_freq[i] + w;
       if ((i == SPUR_C3M || i == SPUR_C3P) && actual_rbw_x10 > 1000)  // -98 dBm: below the noise above 100 kHz RBW
@@ -4790,13 +4807,13 @@ again:                                                              // Spur redu
             ADF4351_plan_t best_plan = {0};
             freq_t best_f = target_f;
             int32_t best_s = 0, best_cost = INT32_MAX, best_a = (o < 0 ? -o : o);
-            for (int tries = 0; tries < 3 && s <= SPUR_SHIFT_MAX; tries++) {
+            for (int tries = 0; tries < 3 && s <= spur_shift_max; tries++) {
               ADF4351_plan_t p;
               int32_t dL = (int32_t)(ADF4351_plan_frequency(target_f + s, &p) - target_f);
               int32_t o2 = o_ref - ks * dL;
               int32_t a2 = (o2 < 0 ? -o2 : o2);
               if (a2 >= D) {
-                if (dL >= 0 && dL <= SPUR_SHIFT_MAX) {
+                if (dL >= 0 && dL <= spur_shift_max) {
                   best_cost = dL; best_s = dL; best_f = target_f + dL; best_plan = p; best_a = a2;
                 }
                 break;
@@ -4805,10 +4822,10 @@ again:                                                              // Spur redu
             }
             if (best_cost == INT32_MAX) {                // the budget does not clear the product: its edge, if that helps
               ADF4351_plan_t p;
-              int32_t dL = (int32_t)(ADF4351_plan_frequency(target_f + SPUR_SHIFT_MAX, &p) - target_f);
+              int32_t dL = (int32_t)(ADF4351_plan_frequency(target_f + spur_shift_max, &p) - target_f);
               int32_t o2 = o_ref - ks * dL;
               int32_t a2 = (o2 < 0 ? -o2 : o2);
-              if (a2 > best_a) {
+              if (a2 > best_a + D / 4) {               // only for a clear gain: a small one is not worth the IF move
                 best_s = dL; best_f = target_f + dL; best_plan = p; best_a = a2;
               }
             }
