@@ -8507,11 +8507,14 @@ void calibrate(void)
         local_test_status = test_validate(test_case);                       // Validate test also sets attenuation if zero span
 #endif
 #endif
-        if ((calibration_stage == CS_NORMAL && peakLevel < -60)
+        float stage_level = marker_to_value(0);     // the averaged marker the stages calibrate with, not peakLevel: on a
+                                                    // flat trace whose first point is the highest the peak finder leaves
+                                                    // peakLevel at -170 (ZS405, 2026-11-18)
+        if ((calibration_stage == CS_NORMAL && stage_level < -60)
 #ifdef TINYSA4
-            || (calibration_stage == CS_LNA && peakLevel < -60)
-            || (calibration_stage == CS_ULTRA && peakLevel < -60)
-            || (calibration_stage == CS_DIRECT_LNA && peakLevel < direct_level - 50)
+            || (calibration_stage == CS_LNA && stage_level < -60)
+            || (calibration_stage == CS_ULTRA && stage_level < -60)
+            || (calibration_stage == CS_DIRECT_LNA && stage_level < direct_level - 50)
 #endif
         ) {
 #ifdef TINYSA4
