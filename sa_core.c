@@ -104,6 +104,24 @@ static float old_temp = 0.0;
 static int LO_spur_shifted;
 static int LO_mirrored;
 static int LO_shifting;
+#ifdef TINYSA4
+static freq_t nominal_IF;                 // receive IF the level calibration holds for; a point whose IF differs gets
+static pureRSSI_t bpf_correction;         // this correction from the calibrated IF filter curve
+
+// Level of the IF filter at receive IF f relative to IF1, in pureRSSI units, interpolated from the calibrated curve
+static pureRSSI_t bpf_curve_level(freq_t f)
+{
+  int32_t x = (int32_t)(f - config.frequency_IF1) + (BPF_CURVE_POINTS / 2) * BPF_CURVE_STEP;   // 0 at the first point
+  if (x <= 0)
+    return config.bpf_curve[BPF_CURVE_BYTE(0)] * 32 / 10;
+  int k = x / BPF_CURVE_STEP;
+  if (k >= BPF_CURVE_POINTS - 1)
+    return config.bpf_curve[BPF_CURVE_BYTE(BPF_CURVE_POINTS - 1)] * 32 / 10;
+  x -= k * BPF_CURVE_STEP;
+  int32_t v = config.bpf_curve[BPF_CURVE_BYTE(k)] * (BPF_CURVE_STEP - x) + config.bpf_curve[BPF_CURVE_BYTE(k + 1)] * x;   // 0.1 dB x BPF_CURVE_STEP
+  return v * 32 / 10 / BPF_CURVE_STEP;
+}
+#endif
 
 void clear_frequency_cache(void)
 {
@@ -2384,9 +2402,6 @@ pureRSSI_t get_frequency_correction(freq_t f)      // Frequency dependent RSSI c
     }
     if (setting.extra_lna)
       c += 1;
-//    if (LO_shifting && signal_path != PATH_DIRECT)
-//      cv += float_TO_PURE_RSSI(actual_rbw_x10>USE_SHIFT2_RBW ? config.shift2_level_offset : config.shift1_level_offset);
-
   } else if (setting.mode == M_GENLOW){
     switch (signal_path) {
     case PATH_OFF:
@@ -3231,8 +3246,10 @@ freq_t spur_IF = static_spur_IF;
 // k1 * (lf + e - f) - kc * c - ks * shift from the receive frequency; f is its input frequency at the
 // nominal IF, shift an IF shift on top of that, ks = kc - k1.
 #define SI4468_LOW_IF       468750          // Si4468 receiver IF: 30 MHz / 64
-#define SPUR_SHIFT_MAX      900000          // largest IF shift, upward only: the nominal IF sits 0.5 MHz below the
-                                            // filter centre, so a move up stays inside the filter with IF1 0.5 MHz off
+// Largest IF shift, upward only: the nominal IF sits 0.5 MHz below the filter centre, so a move up stays inside the
+// filter with IF1 0.5 MHz off. With the filter curve calibrated the IF1 is known and the move may reach the upper
+// filter edge, which the curve corrects; that clears the families at RBW 600k and 850k too.
+#define SPUR_SHIFT_MAX      (bpf_curve_valid() ? 1500000 : 900000)
 enum { SPUR_A4, SPUR_C3M, SPUR_C3P, SPUR_B2, SPUR_A3, SPUR_B5, SPUR_FAMILIES };   // 266.95, 355.78, 356.10, 533.91, 712.50, 1603.60 MHz
 static uint32_t spur_family_freq[SPUR_FAMILIES];
 static uint32_t spur_family_lo[SPUR_FAMILIES], spur_family_hi[SPUR_FAMILIES];   // inputs that can put a product within D
@@ -4341,6 +4358,7 @@ again:                                                              // Spur redu
     LO_spur_shifted = false;
     LO_mirrored = false;
     LO_shifting = false;
+    bpf_correction = 0;
 #endif
 #ifdef __ULTRA__
 //    LO_harmonic = false;
@@ -4354,10 +4372,11 @@ again:                                                              // Spur redu
         if (!hw_if && actual_rbw_x10 < RBW_FOR_STATIC_TABLE && setting.mode == M_LOW && lf > static_spur_table[0] -  RBW_FOR_STATIC_TABLE * 100)
           local_IF = spur_IF; // static spur table IF
         else {
-          local_IF = (hw_if? config.frequency_IF1 - 500000 : config.frequency_IF1 - 500000);
+          local_IF = config.frequency_IF1 - 500000;
           setting.frequency_IF = local_IF;
           fill_spur_table();
         }
+        nominal_IF = local_IF;
 #else
         local_IF = DEFAULT_IF;
 #endif
@@ -4823,6 +4842,8 @@ again:                                                              // Spur redu
             set_freq(ADF4351_LO, target_f);
         }
 
+        if (setting.mode == M_LOW && setting.auto_IF && !tracking && local_IF != nominal_IF && bpf_curve_valid())   // IF moved by a
+          bpf_correction = bpf_curve_level(nominal_IF) - bpf_curve_level(local_IF);    // spur shift, the zero Hz shift or spur removal
 #if 1                                                               // Compensate frequency ADF4350 error with SI4468
         local_IF += LO_IF_correction(real_old_freq[ADF4351_LO], target_f, inverted_f);
 #endif
@@ -5078,10 +5099,7 @@ again:                                                              // Spur redu
         pureRSSI = DEVICE_TO_PURE_RSSI((deviceRSSI_t)SI4432_Read_Byte(SI4432_REG_RSSI));
 #endif
 #ifdef __SI4463__
-        pureRSSI = Si446x_RSSI(break_on_operation);
-        if (LO_shifting && signal_path != PATH_DIRECT)
-          pureRSSI += float_TO_PURE_RSSI(actual_rbw_x10>USE_SHIFT2_RBW ? config.shift2_level_offset : (lf < LOW_SHIFT_FREQ ? config.shift1_level_offset: 0.0));
-
+        pureRSSI = Si446x_RSSI(break_on_operation) + bpf_correction;
 #endif
         if (break_on_operation && operation_requested)                        // allow aborting a wait for trigger
           goto abort; //return 0;                                                           // abort
@@ -5188,13 +5206,7 @@ again:                                                              // Spur redu
       if (real_old_freq[SI4463_RX] == 0)
         pureRSSI = 0;
       else {
-        pureRSSI = Si446x_RSSI(break_on_operation);
-        if (LO_shifting && (signal_path != PATH_DIRECT)) {
-          if (f < 5000000)
-            pureRSSI -= float_TO_PURE_RSSI(actual_rbw_x10 == USE_SHIFT2_RBW ? config.shift2_level_offset : (actual_rbw_x10 == USE_SHIFT1_RBW ? config.shift1_level_offset : 0));
-          else
-            pureRSSI += float_TO_PURE_RSSI(config.shift_level_offset);
-        }
+        pureRSSI = Si446x_RSSI(break_on_operation) + bpf_correction;
       }
       if (setting.unit == U_RAW)
         pureRSSI += - float_TO_PURE_RSSI(120); // don't add correction;
@@ -6714,7 +6726,6 @@ static volatile int test_wait = false;
 static float test_value;
 
 #ifdef TINYSA4
-static freq_t spur_test_freq = 930000000;
 static freq_t direct_test_freq = 990000000; // 180000000;
 
 void determine_direct_test_freq(void) {
@@ -6763,6 +6774,42 @@ void determine_lpf_test_level(void) {
   setting.extra_lna = old_lna;
 }
 
+#endif
+
+#ifdef TINYSA4
+// Level of the current trace at frequency f, interpolated between the two nearest points
+static float trace_level_at(freq_t f)
+{
+  freq_t f0 = getFrequency(0);
+  uint32_t step = (uint32_t)((getFrequency(sweep_points - 1) - f0) / (sweep_points - 1));
+  if (f <= f0 || step == 0)
+    return actual_t[0];
+  uint32_t d = (uint32_t)(f - f0);
+  int i = d / step;
+  if (i >= sweep_points - 1)
+    return actual_t[sweep_points - 1];
+  return actual_t[i] + (actual_t[i + 1] - actual_t[i]) * (float)(d - i * step) / (float)step;
+}
+
+// From the trace of the IF filter sweep (TP_10MHZEXTRA, received at IF1 + (f - 30 MHz)): the level at the measured
+// filter centre peakFreq + k x 250 kHz relative to the centre. The level calibration stores it as config.bpf_curve,
+// the correction for points whose receive IF is moved away from the nominal; selftest's quit resets the frequency
+// axis, so this must run while the trace and its axis still match.
+static int8_t bpf_curve_new[BPF_CURVE_POINTS];
+static float trace_level_around(int64_t f)                 // mean over three sweep steps, against the trace noise
+{
+  int32_t step = (int32_t)((getFrequency(sweep_points - 1) - getFrequency(0)) / (sweep_points - 1));
+  return (trace_level_at((freq_t)(f - step)) + trace_level_at((freq_t)f) + trace_level_at((freq_t)(f + step))) / 3;
+}
+static void bpf_curve_measure(void)
+{
+  float ref = trace_level_around(peakFreq);
+  for (int k = 0; k < BPF_CURVE_POINTS; k++) {
+    float d = (trace_level_around((int64_t)peakFreq + (k - BPF_CURVE_POINTS / 2) * BPF_CURVE_STEP) - ref) * 10;
+    int v = (int)(d + (d >= 0 ? 0.5f : -0.5f));
+    bpf_curve_new[k] = (v > 127 ? 127 : v < -127 ? -127 : v);
+  }
+}
 #endif
 
 static void test_acquire(int i)
@@ -7132,6 +7179,8 @@ common_silent:
 #ifdef TINYSA4
     setting.frequency_IF = config.frequency_IF1;  // Center on SAW filter
     set_refer_output(0);
+    setting.rbw_x10 = 300;                        // the filter curve for the level calibration: resolve the ripple,
+    setting.repeat = 5;                           // average the noise
 #else
     setting.frequency_IF = DEFAULT_IF + 210000;                // Center on SAW filters
     set_refer_output(2);
@@ -7401,6 +7450,10 @@ void selftest(int test)
       test_prepare(test_step);
       test_acquire(test_step);                        // Acquire test
       test_status[test_step] = test_validate(test_step);                       // Validate test
+#ifdef TINYSA4
+      if (test_case[test_step].setup == TP_10MHZEXTRA)
+        bpf_curve_measure();                                                  // IF filter shape for the level calibration
+#endif
 
       if (test_step == 2) {
         if (peakLevel < -60) {
@@ -8074,12 +8127,6 @@ void set_jump_freq(freq_t a, freq_t b, freq_t c) {
 
 void set_jump_config(int i, float v) {
   switch (i) {
-  case 0:
-    config.shift1_level_offset = v;
-    break;
-  case 1:
-    config.shift2_level_offset = v;
-    break;
   case 2:
     config.drive2_level_offset = v;
     break;
@@ -8100,10 +8147,6 @@ void set_jump_config(int i, float v) {
 
 float get_jump_config(int i) {
   switch (i) {
-  case 0:
-    return config.shift1_level_offset;
-  case 1:
-    return config.shift2_level_offset;
   case 2:
     return config.drive2_level_offset;
   case 3:
@@ -8118,7 +8161,7 @@ float get_jump_config(int i) {
   return 0;
 }
 
-enum {CS_NORMAL, CS_LNA, CS_SWITCH, CS_ULTRA, CS_ULTRA_LNA, CS_DIRECT_REF, CS_DIRECT, CS_DIRECT_LNA, CS_SPUR_REF, CS_SPUR_ERROR, CS_HARMONIC, CS_HARMONIC_LNA, /* CS_BPF_REF, CS_BPF, CS_CORRECTION_REF, CS_CORRECTION_LNA, */ CS_MAX };
+enum {CS_NORMAL, CS_LNA, CS_SWITCH, CS_ULTRA, CS_ULTRA_LNA, CS_DIRECT_REF, CS_DIRECT, CS_DIRECT_LNA, CS_HARMONIC, CS_HARMONIC_LNA, /* CS_BPF_REF, CS_BPF, CS_CORRECTION_REF, CS_CORRECTION_LNA, */ CS_MAX };
 #define ULTRA_HARMONIC_CAL_FREQ 5340000000
 #else
 enum {CS_NORMAL, CS_SWITCH, CS_MAX };
@@ -8214,6 +8257,10 @@ void calibrate(void)
     config.frequency_IF1 += if_error;
     setting.auto_IF = true;
     setting.frequency_IF = config.frequency_IF1;
+    for (int k = 0; k < BPF_CURVE_POINTS; k++)                            // IF filter shape around the new IF1, from test 7
+      config.bpf_curve[BPF_CURVE_BYTE(k)] = bpf_curve_new[k];
+    bpf_curve_set_valid();
+    dynamic_spur_IF = 0;                                                  // the family windows depend on the curve: recompute
     fill_spur_table();
   }
   if (peakLevel < -45 || peakLevel > -30)
@@ -8226,7 +8273,7 @@ void calibrate(void)
   in_calibration = true;
   setting.scale = 1;
   set_trace_scale(1);
-  for (int i =0; i<HARMONIC_JUMP; i++) { // Don't do harmonic
+  for (int i = 2; i<HARMONIC_JUMP; i++) { // Don't do harmonic; jumps 0 and 1 (the IF shift below 2 MHz) are covered by bpf_curve
     test_freq = jump_freqs[i];
     set_jump_config(i, -2);
     test_prepare(TEST_JUMP);
@@ -8243,13 +8290,6 @@ void calibrate(void)
         force_signal_path = true;
 //        setting.spur_removal = S_OFF;
 //        set_reflevel(-95);
-    } else if (i <= 1) {
-      if (i == 0)
-        set_RBW(USE_SHIFT1_RBW);
-      else
-        set_RBW(USE_SHIFT2_RBW);
-      set_refer_output(5);          // 2MHz
-      setting.spur_removal = S_OFF;
     } else {
 //      set_reflevel(-70);
       set_refer_output(0);          // 30MHz
@@ -8333,17 +8373,6 @@ void calibrate(void)
           force_signal_path = true;
           break;
 
-        case CS_SPUR_REF:
-          setting.spur_removal = S_OFF;
-          goto spur_common;
-        case CS_SPUR_ERROR:
-          setting.spur_removal = S_AUTO_OFF;
-          config.shift_level_offset = 0;
-          spur_common:
-          set_sweep_frequency(ST_CENTER, spur_test_freq);
-          test_path = 2;      // Ultra
-          force_signal_path = true;
-          break;
         case CS_DIRECT_REF:
           test_path = 3;      // Ultra LNA
           setting.spur_removal = S_OFF;
@@ -8467,11 +8496,7 @@ low_level:
           }
         } else
 #endif
-        if (calibration_stage == CS_SPUR_REF)
-          direct_level = marker_to_value(0);                // Re-use direct_level;
-        else if (calibration_stage == CS_SPUR_ERROR)
-           config.shift_level_offset = direct_level -  marker_to_value(0);
-        else if (calibration_stage == CS_DIRECT_REF)
+        if (calibration_stage == CS_DIRECT_REF)
           direct_level = marker_to_value(0);
         else if (calibration_stage == CS_DIRECT)
           offset = set_actual_power(direct_level);
