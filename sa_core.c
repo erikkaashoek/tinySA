@@ -3246,13 +3246,38 @@ freq_t spur_IF = static_spur_IF;
 // k1 * (lf + e - f) - kc * c - ks * shift from the receive frequency; f is its input frequency at the
 // nominal IF, shift an IF shift on top of that, ks = kc - k1.
 #define SI4468_LOW_IF       468750          // Si4468 receiver IF: 30 MHz / 64
-// Largest IF shift, upward only: the nominal IF sits 0.5 MHz below the filter centre, so a move up stays inside the
-// filter with IF1 0.5 MHz off. With the filter curve calibrated the move may go as far as the curve stays within
-// 1.5 dB of IF1 (set in fill_spur_table): there the curve corrects the level within 0.5 dB at every RBW, further
-// down the slope a wide RBW reads 1-2 dB off the curve (bench 2026-11-18, ZS405 at 850k). On calibrated units
-// that clears the families at RBW 600k and 850k too.
-#define SPUR_SHIFT_DEFAULT  900000
-static int32_t spur_shift_max = SPUR_SHIFT_DEFAULT;
+// Largest IF shifts of the spur check, up and down from the nominal IF at the filter centre. Without a calibrated
+// filter curve 450 kHz either way: with the filter 0.5 MHz off the stored IF1 the receive IF then still stays
+// inside the -3 dB passband (bench 2026-11-16..18). With the curve, as far as it stays within 1.5 dB of IF1 (set
+// in fill_spur_table): there the curve corrects the level within 0.5 dB at every RBW, further down the slope a
+// wide RBW reads 1-2 dB off the curve. On calibrated units that clears the families at RBW 600k and 850k too.
+#define SPUR_SHIFT_DEFAULT  450000
+#define ZERO_HZ_SHIFT       450000          // receive IF below 2 MHz: IF1 + 450 kHz at every RBW (proposal 2.9)
+static int32_t spur_shift_max = SPUR_SHIFT_DEFAULT;    // upward
+static int32_t spur_shift_min = SPUR_SHIFT_DEFAULT;    // downward, as a magnitude
+
+// How far the calibrated filter curve stays within 1.5 dB of IF1 from curve index k in direction dir (+1 up, -1 down)
+static int32_t bpf_curve_reach(int k, int dir)
+{
+  int j = k;
+  while (j + dir >= 0 && j + dir < BPF_CURVE_POINTS && config.bpf_curve[BPF_CURVE_BYTE(j + dir)] >= -15)
+    j += dir;
+  int32_t s = (dir > 0 ? j - k : k - j) * BPF_CURVE_STEP;
+  if (j + dir >= 0 && j + dir < BPF_CURVE_POINTS) {        // plus the part of the next step down to -1.5 dB
+    int a = config.bpf_curve[BPF_CURVE_BYTE(j)], b = config.bpf_curve[BPF_CURVE_BYTE(j + dir)];
+    if (a > b)
+      s += (a + 15) * BPF_CURVE_STEP / (a - b);
+  }
+  return (s < SPUR_SHIFT_DEFAULT ? SPUR_SHIFT_DEFAULT : s > 1500000 ? 1500000 : s);
+}
+
+// IF shift of the spur removal second pass: on a calibrated unit as far as the filter curve allows, else the 450 kHz
+// that is safe for any filter offset within +-0.5 MHz. A shift of one RBW left the strong lines in place at 30k-300k
+// (bench 2026-11-18): the RBW filter attenuates too little at one RBW off.
+static int32_t spur_pass2_shift(void)
+{
+  return (bpf_curve_valid() ? spur_shift_max : SPUR_SHIFT_DEFAULT);
+}
 enum { SPUR_A4, SPUR_C3M, SPUR_C3P, SPUR_B2, SPUR_A3, SPUR_B5, SPUR_FAMILIES };   // 266.95, 355.78, 356.10, 533.91, 712.50, 1603.60 MHz
 static uint32_t spur_family_freq[SPUR_FAMILIES];
 static uint32_t spur_family_lo[SPUR_FAMILIES], spur_family_hi[SPUR_FAMILIES];   // inputs that can put a product within D
@@ -3398,23 +3423,16 @@ void fill_spur_table(void)
     spur_family_freq[SPUR_B2]  = (corr_IF - 4*SI4468_LOW_IF)/2;
     spur_family_freq[SPUR_A3]  = (2*corr_IF - 4*SI4468_LOW_IF)/3;
     spur_family_freq[SPUR_B5]  = (3*corr_IF - 4*SI4468_LOW_IF)/2;
-    spur_shift_max = SPUR_SHIFT_DEFAULT;
-    if (bpf_curve_valid()) {              // up to where the filter curve stays within 1.5 dB of IF1, from the nominal IF
+    spur_shift_max = spur_shift_min = SPUR_SHIFT_DEFAULT;
+    if (bpf_curve_valid()) {              // up and down to where the filter curve drops 1.5 dB below IF1, from the nominal IF
       int k = (int32_t)(corr_IF - config.frequency_IF1) / BPF_CURVE_STEP + BPF_CURVE_POINTS / 2;   // curve index of the nominal
-      int j = k;
-      while (j < BPF_CURVE_POINTS - 1 && config.bpf_curve[BPF_CURVE_BYTE(j + 1)] >= -15)
-        j++;
-      int32_t sm = (j - k) * BPF_CURVE_STEP;
-      if (j < BPF_CURVE_POINTS - 1) {     // plus the part of the next step down to -1.5 dB
-        int a = config.bpf_curve[BPF_CURVE_BYTE(j)], b = config.bpf_curve[BPF_CURVE_BYTE(j + 1)];
-        if (a > b)
-          sm += (a + 15) * BPF_CURVE_STEP / (a - b);
-      }
-      spur_shift_max = (sm < 450000 ? 450000 : sm > 1500000 ? 1500000 : sm);
+      spur_shift_max = bpf_curve_reach(k, 1);
+      spur_shift_min = bpf_curve_reach(k, -1);
     }
     int32_t D = spur_family_D();
+    int32_t sb = (spur_shift_max > spur_shift_min ? spur_shift_max : spur_shift_min);
     for (int i = 0; i < SPUR_FAMILIES; i++) {
-      uint32_t w = (D + spur_family_ks[i] * spur_shift_max) / spur_family_k1[i] + 250000;  // also with the largest IF shift
+      uint32_t w = (D + spur_family_ks[i] * sb) / spur_family_k1[i] + 250000;  // also with the largest IF shift
       spur_family_lo[i] = spur_family_freq[i] - w;
       spur_family_hi[i] = spur_family_freq[i] + w;
       if ((i == SPUR_C3M || i == SPUR_C3P) && actual_rbw_x10 > 1000)  // -98 dBm: below the noise above 100 kHz RBW
@@ -4389,7 +4407,7 @@ again:                                                              // Spur redu
         if (!hw_if && actual_rbw_x10 < RBW_FOR_STATIC_TABLE && setting.mode == M_LOW && lf > static_spur_table[0] -  RBW_FOR_STATIC_TABLE * 100)
           local_IF = spur_IF; // static spur table IF
         else {
-          local_IF = config.frequency_IF1 - 500000;
+          local_IF = config.frequency_IF1;          // the filter centre: a 0.5 MHz filter offset costs <= 1.5 dB either way
           setting.frequency_IF = local_IF;
           fill_spur_table();
         }
@@ -4454,7 +4472,7 @@ again:                                                              // Spur redu
             {
               if ((debug_avoid && debug_avoid_second) || spur_second_pass) {
 #ifdef TINYSA4
-                local_IF  = local_IF + DEFAULT_SPUR_OFFSET-(actual_rbw_x10 > 1000 ? 200000 : 0);    // apply IF spur shift
+                local_IF += spur_pass2_shift();    // second pass at a shifted IF, inside the filter
                 LO_spur_shifted = true;
                 LO_shifting = true;
               } else {
@@ -4508,7 +4526,9 @@ again:                                                              // Spur redu
             {
 #ifdef TINYSA4
               if (lf<LOW_SHIFT_FREQ) {   // below 2MHz
-                local_IF += DEFAULT_SPUR_OFFSET-(actual_rbw_x10 > 1000 ? 200000 : 0);                  // Shift to avoid zero Hz peak
+                // The LO leak sits above the receive IF: move up, inside the filter. At 600k/850k the wide channel
+                // still admits the leak at +450 kHz, so a calibrated unit moves as far as the curve allows there.
+                local_IF += (actual_rbw_x10 >= 6000 && bpf_curve_valid() ? spur_shift_max : ZERO_HZ_SHIFT);
                 LO_shifting = true;
               } else
               if (config.hide_21MHz && S_IS_AUTO(setting.below_IF)) {
@@ -4796,37 +4816,45 @@ again:                                                              // Spur redu
             int ks = spur_family_ks[family];
             int f2;
             int32_t o_ref = spur_family_offset(lf, target_f, target_f, inverted_f, 0, &f2);
-            // Only an upward move is safe for any filter offset within +-0.5 MHz (the nominal sits 0.5 MHz below
-            // the filter centre): find the smallest upward LO move that puts the product D below the receive
-            // frequency; the LO moves in grid steps, so nudge when the planned move fell short. A zero move
-            // programs the LO onto the target when the hysteresis error alone put the product inside D.
-            int32_t s = (o_ref + D + ks - 1) / ks;
-            if (s < 0)
-              s = 0;
+            // A move up puts the product at -D, a move down at +D: try the smaller move first, within its budget
+            // (spur_shift_max up, spur_shift_min down), then the other direction. The LO moves in grid steps, so
+            // nudge when the planned move fell short. A zero move programs the LO onto the target when the
+            // hysteresis error alone put the product inside D.
+            int32_t s_up = (o_ref + D + ks - 1) / ks;
+            int32_t s_dn = -((D - o_ref + ks - 1) / ks);
+            if (s_up < 0) s_up = 0;
+            if (s_dn > 0) s_dn = 0;
             int32_t nudge = (D / 8 > 2500 ? D / 8 : 2500);
             ADF4351_plan_t best_plan = {0};
             freq_t best_f = target_f;
             int32_t best_s = 0, best_cost = INT32_MAX, best_a = (o < 0 ? -o : o);
-            for (int tries = 0; tries < 3 && s <= spur_shift_max; tries++) {
-              ADF4351_plan_t p;
-              int32_t dL = (int32_t)(ADF4351_plan_frequency(target_f + s, &p) - target_f);
-              int32_t o2 = o_ref - ks * dL;
-              int32_t a2 = (o2 < 0 ? -o2 : o2);
-              if (a2 >= D) {
-                if (dL >= 0 && dL <= spur_shift_max) {
-                  best_cost = dL; best_s = dL; best_f = target_f + dL; best_plan = p; best_a = a2;
+            for (int dir = 0; dir < 2 && best_cost == INT32_MAX; dir++) {
+              int32_t s = ((s_up <= -s_dn) == (dir == 0) ? s_up : s_dn);     // the smaller move first
+              int32_t lim = (s >= 0 ? spur_shift_max : spur_shift_min);
+              for (int tries = 0; tries < 3 && (s < 0 ? -s : s) <= lim; tries++) {
+                ADF4351_plan_t p;
+                int32_t dL = (int32_t)(ADF4351_plan_frequency((freq_t)((int64_t)target_f + s), &p) - target_f);
+                int32_t o2 = o_ref - ks * dL;
+                int32_t a2 = (o2 < 0 ? -o2 : o2);
+                if (a2 >= D) {
+                  if (dL >= -spur_shift_min && dL <= spur_shift_max) {
+                    best_cost = (dL < 0 ? -dL : dL); best_s = dL; best_f = (freq_t)((int64_t)target_f + dL); best_plan = p; best_a = a2;
+                  }
+                  break;
                 }
-                break;
+                s += (s >= 0 ? nudge : -nudge);
               }
-              s += nudge;
             }
-            if (best_cost == INT32_MAX) {                // the budget does not clear the product: its edge, if that helps
-              ADF4351_plan_t p;
-              int32_t dL = (int32_t)(ADF4351_plan_frequency(target_f + spur_shift_max, &p) - target_f);
-              int32_t o2 = o_ref - ks * dL;
-              int32_t a2 = (o2 < 0 ? -o2 : o2);
-              if (a2 > best_a + D / 4) {               // only for a clear gain: a small one is not worth the IF move
-                best_s = dL; best_f = target_f + dL; best_plan = p; best_a = a2;
+            if (best_cost == INT32_MAX) {                // no budget clears the product: the edge that helps most, for a clear gain
+              for (int dir = 0; dir < 2; dir++) {
+                ADF4351_plan_t p;
+                int32_t e = (dir == 0 ? spur_shift_max : -spur_shift_min);
+                int32_t dL = (int32_t)(ADF4351_plan_frequency((freq_t)((int64_t)target_f + e), &p) - target_f);
+                int32_t o2 = o_ref - ks * dL;
+                int32_t a2 = (o2 < 0 ? -o2 : o2);
+                if (a2 > best_a + D / 4) {               // a small gain is not worth the IF move
+                  best_s = dL; best_f = (freq_t)((int64_t)target_f + dL); best_plan = p; best_a = a2;
+                }
               }
             }
             if (best_a < D && (family == SPUR_A4 || family == SPUR_C3M || family == SPUR_C3P) && lf < local_IF/2 - 10000000) {
