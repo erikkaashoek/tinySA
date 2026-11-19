@@ -85,9 +85,11 @@ VNA_SHELL_FUNCTION(cmd_mode)
 VNA_SHELL_FUNCTION(cmd_modulation )
 {
 #ifdef __BURST__
-  static const char cmd_mod[] = "off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger";
+  static const char cmd_mod[] = "off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss";
+#define MOD_CTCSS 11
 #elif defined(TINYSA4)
-  static const char cmd_mod[] = "off|am|fm|freq|depth|deviation";
+  static const char cmd_mod[] = "off|am|fm|freq|depth|deviation|ctcss";
+#define MOD_CTCSS 6
 #else
   static const char cmd_mod[] = "off|am|nfm|wfm|extern|freq";
 #endif
@@ -101,9 +103,9 @@ VNA_SHELL_FUNCTION(cmd_modulation )
     return;
   }
 #ifdef __BURST__
-  static const int cmd_mod_val[] = { MO_NONE, MO_AM, MO_WFM, -1, -1, -1, MO_BURST, -1, -1, -1, -1};
+  static const int cmd_mod_val[] = { MO_NONE, MO_AM, MO_WFM, -1, -1, -1, MO_BURST, -1, -1, -1, -1, -1};
 #elif defined(TINYSA4)
-  static const int cmd_mod_val[] = { MO_NONE, MO_AM, MO_WFM, -1, -1, -1};
+  static const int cmd_mod_val[] = { MO_NONE, MO_AM, MO_WFM, -1, -1, -1, -1};
 #else
   static const int cmd_mod_val[] = { MO_NONE, MO_AM, MO_NFM, MO_WFM, MO_EXTERNAL, -1};
 #endif
@@ -115,6 +117,21 @@ VNA_SHELL_FUNCTION(cmd_modulation )
 #ifdef __BURST__
   else if (m == 10)
     burst_trigger();
+#endif
+#ifdef TINYSA4
+  else if (m == MOD_CTCSS) {                    // the 1 kHz tone added to FM below 255 Hz, as the CTCSS + 1 kHz button
+    if (argc == 1)
+      shell_printf("%s\r\n", config.wfm_1khz_harmonic ? "on" : "off");
+    else {
+      int v = get_str_index(argv[1], "off|on");
+      if (v < 0)
+        goto usage;
+      config.wfm_1khz_harmonic = (v ? 100 : 0);
+      dirty = true;                             // the modulation table is rebuilt
+      if (MODE_OUTPUT(setting.mode) && !msc_disk_mode)
+        draw_menu();                            // the button shows the state
+    }
+  }
 #endif
   else {
     if (argc != 2)
