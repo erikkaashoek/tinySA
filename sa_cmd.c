@@ -1308,7 +1308,7 @@ VNA_SHELL_FUNCTION(cmd_correction)
   static const char cmd[] = "low|lna|ultra|ultra_lna|direct|direct_lna|harm|harm_lna|out|out_direct|out_adf|out_ultra|off|on";
   static const char range[] = "0-19";
 #else
-  static const char cmd[] = "low|high|out";
+  static const char cmd[] = "low|high|out|out_high";
   static const char range[] = "0-9";
 #endif
   if (argc < 1)

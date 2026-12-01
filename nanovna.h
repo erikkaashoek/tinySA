@@ -245,9 +245,9 @@ extern const char * const trc_channel_name[];
 #define CORRECTION_LOW_IN   0
 #define CORRECTION_HIGH_IN  1
 #define CORRECTION_LOW_OUT  2
-#define CORRECTION_HIGH_OUT 3
+#define CORRECTION_HIGH_OUT 3           // Loss of the switch leak path of the high output, same order as the modes!
 // #define CORRECTION_LOW_OUT        2    // Must be same order as output path options!!!!!
- #define CORRECTION_SIZE    3
+ #define CORRECTION_SIZE    4
 #endif
 #ifdef TINYSA4
  typedef int64_t long_t;

@@ -1881,9 +1881,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_curve_acb)
     old_m = setting.mode;
     reset_settings(M_GENLOW);
     goto common_out;
-//  case CORRECTION_HIGH_OUT:
-//    old_m = setting.mode;
-//    reset_settings(M_GENHIGH);
+  case CORRECTION_HIGH_OUT:             // Loss of the switch leak path, -25dBm is always made with it
+    old_m = setting.mode;
+    reset_settings(M_GENHIGH);
     common_out:
     dirty = true;
     set_level(-25);
@@ -1898,7 +1898,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_curve_acb)
     ui_mode_keypad(KM_LEVEL);
 
     if (kp_buf[0] != 0) {
-      float new_offset = (-25.0) - uistat.value + config.correction_value[current_curve][data];        // calculate offset based on difference between measured peak level and known peak level
+      // calculate offset based on difference between measured peak level and known peak level: the actual
+      // level, as the high output does not have a level of exactly -25dBm
+      float new_offset = get_level() - uistat.value + config.correction_value[current_curve][data];
       if (new_offset > -25 && new_offset < 25) {
         config.correction_value[current_curve][data] = new_offset;
         config_save();
@@ -5307,7 +5309,7 @@ static const menuitem_t menu_actual_power[] =
  { MT_CALLBACK,     CORRECTION_LOW_IN,  "IN LOW\nCURVE",    menu_input_curve_prepare_cb},
  { MT_CALLBACK,     CORRECTION_HIGH_IN, "IN HIGH\nCURVE",   menu_input_curve_prepare_cb},
  { MT_CALLBACK,     CORRECTION_LOW_OUT, "OUT LOW\nCURVE",   menu_output_curve_prepare_cb},
-// { MT_CALLBACK,     CORRECTION_HIGH_OUT,"OUT HIGH\nCURVE", menu_output_curve_prepare_cb},
+ { MT_CALLBACK,     CORRECTION_HIGH_OUT,"OUT HIGH\nCURVE", menu_output_curve_prepare_cb},
 #endif
 #endif
   { MT_NONE,     0, NULL, menu_back} // next-> menu_back

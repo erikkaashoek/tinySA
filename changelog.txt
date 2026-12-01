@@ -1,8 +1,11 @@
-V1.4342 2026-11-19 For all tinySA Ultra models
-- The receiver now keeps its IF at the centre of its IF filter. A unit whose filter sits up to 0.5 MHz away from the stored centre no longer reads 2-6 dB low below 900 MHz with spur reduction off, nor everywhere above 950 MHz
-- After a LEVEL CAL the readings are corrected for the shape of the IF filter wherever the IF is moved, and the internal spurs at RBW 600 kHz and 850 kHz are removed too. LEVEL CAL is shorter and no longer stops with "Signal level incorrect" on a unit with a very flat response
-- Rerun LEVEL CAL once after this update: the level calibration moves with the IF, by up to 2 dB on some units
-- Console: "modulation ctcss on|off" switches the 1 kHz tone that is added to FM modulation below 255 Hz, as the CTCSS + 1 kHz button; "modulation ctcss" shows the state
+V1.4345 2026-12-01 For all tinySA models
+- The receiver now keeps its IF at the centre of its IF filter. A unit whose filter sits up to 0.5 MHz away from the stored centre no longer reads 2-6 dB low below 900 MHz with spur reduction off, nor everywhere above 950 MHz (Ultra only)
+- After a LEVEL CAL the readings are corrected for the shape of the IF filter wherever the IF is moved, and the internal spurs at RBW 600 kHz and 850 kHz are removed too. LEVEL CAL is shorter and no longer stops with "Signal level incorrect" on a unit with a very flat response (Ultra only)
+- Rerun LEVEL CAL once after this update: the level calibration moves with the IF, by up to 2 dB on some units (Ultra only)
+- Console: "modulation ctcss on|off" switches the 1 kHz tone that is added to FM modulation below 255 Hz, as the CTCSS + 1 kHz button; "modulation ctcss" shows the state (Ultra only)
+- High output: a level is rounded down to the nearest available level and the actual level is shown. It was rounded up, so -19 dBm gave -5 dBm (tinySA basic only)
+- High output: the levels below -5 dBm are corrected for the frequency, they were up to 7 dB off. CONFIG > MORE > LEVEL CORRECTION > OUT HIGH CURVE or the console command "correction out_high" calibrates them for your unit (tinySA basic only)
+- This update resets the config of the tinySA basic: redo the touch calibration and the LEVEL CAL (tinySA basic only)
 
 V1.4333 2026-11-18 For all tinySA Ultra models
 - The frequency ranges around 487 and 651 MHz (tinySA Ultra) and around 534 MHz (tinySA Ultra+) are no longer deaf at RBW 300 kHz and above: they read within about 2 dB instead of 3-8 dB low, and no longer 15-30 dB low on a unit whose IF filter sits 0.5 MHz below the stored centre

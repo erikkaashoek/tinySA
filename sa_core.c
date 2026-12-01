@@ -498,7 +498,9 @@ const int8_t drive_dBm [16] = {-38, -32, -30, -27, -24, -19, -15, -12, -5, -2, 0
 #define SWITCH_ATTENUATION  (29 - config.switch_offset)
 #define RECEIVE_SWITCH_ATTENUATION  (24 + config.receive_switch_offset)
 //#define POWER_OFFSET    15
-#define MAX_DRIVE   (setting.mode == M_GENHIGH ? 13 : 11)  // The value of 13 is linked to the SL_GENHIGH_LEVEL_MAX of 9
+#define MAX_HIGH_DRIVE  13          // Linked to the SL_GENHIGH_LEVEL_MAX of 9. Not higher: the high output also drives
+                                    // the mixer, more power can damage it and the IF receiver behind it
+#define MAX_DRIVE   (setting.mode == M_GENHIGH ? MAX_HIGH_DRIVE : 11)
 #define MIN_DRIVE   8
 #define SL_GENHIGH_LEVEL_MIN    -38
 #define SL_GENHIGH_LEVEL_MAX    9
@@ -1373,6 +1375,27 @@ static pureRSSI_t get_signal_path_loss(void){  //  loss as positive number
 #endif  
 }
 
+#ifdef TINYSA3
+// High output of the tinySA basic: only the PA drive and the switch set the level. The switch is either on
+// (direct) or off, when only its leak reaches the output (setting.atten_step). The loss of that leak depends
+// on the frequency: the high output correction curve. Picks the highest level that is not above the wanted
+// setting.level: sets setting.lo_drive and setting.atten_step and returns the actual level
+static float high_output_level(freq_t f)
+{
+  float l = setting.level - config.high_level_output_offset;    // In drive_dBm terms
+  float leak = 0;
+  setting.atten_step = l < drive_dBm[MIN_DRIVE];
+  if (setting.atten_step) {
+    leak = SWITCH_ATTENUATION + PURE_TO_float(get_frequency_correction(f));
+    l += leak;
+  }
+  int d = MAX_HIGH_DRIVE;
+  while (d > MIN_DRIVE && drive_dBm[d] > l)
+    d--;
+  setting.lo_drive = d;
+  return drive_dBm[d] + config.high_level_output_offset - leak;
+}
+#else
 void correct_high_output_level(void)
 {
   float a = setting.level - level_max();
@@ -1401,6 +1424,7 @@ void correct_high_output_level(void)
   //      d = 7;
   setting.level = drive_dBm[d] + config.high_level_output_offset - (setting.atten_step ? SWITCH_ATTENUATION : 0);
 }
+#endif
 
 void set_level(float v)     // Set the output level in dB  in high/low output
 {
@@ -1435,20 +1459,18 @@ void set_level(float v)     // Set the output level in dB  in high/low output
   setting.level = v;
 #ifdef TINYSA4
   set_output_path(get_sweep_frequency(ST_CENTER), v);
-#endif
   if (setting.mode == M_GENHIGH) correct_high_output_level();
+#else
+  get_level();              // High output: switch position of the new level, the hardware setup starts with it
+#endif
   dirty = true;
 }
 
 float get_level(void)
 {
-#if 0
-  if (setting.mode == M_GENHIGH) {
-    return v; // drive_dBm[setting.lo_drive] + config.high_level_output_offset;
-  } else {
-//    setting.level = get_attenuation() + LOW_OUT_OFFSET;
-    return setting.level;
-  }
+#ifdef TINYSA3
+  if (setting.mode == M_GENHIGH)    // setting.level is the wanted level, the actual one depends on the frequency
+    return high_output_level(get_sweep_frequency(ST_CENTER));
 #endif
   return setting.level;
 }
@@ -2423,14 +2445,9 @@ pureRSSI_t get_frequency_correction(freq_t f)      // Frequency dependent RSSI c
     }
   }
 #else
-  if (setting.mode == M_HIGH)
-    c = CORRECTION_HIGH_IN;
-  else if (setting.mode == M_GENLOW)
-    c = CORRECTION_LOW_OUT;
-  else if (setting.mode == M_GENHIGH) {
-    cv = 0;
-    goto done;
-  }
+  typedef char assert_correction_order[CORRECTION_HIGH_IN == M_HIGH && CORRECTION_LOW_OUT == M_GENLOW && CORRECTION_HIGH_OUT == M_GENHIGH ? 1 : -1];
+  (void)sizeof(assert_correction_order);
+  c = setting.mode;         // The correction tables are in the order of the modes, high output: loss of the leak path
 #endif
 
 
@@ -2836,12 +2853,12 @@ case M_GENHIGH: // Direct output from 1
     set_switch_receive();
 
     SI4432_Sel = SI4432_LO ;
-    if (setting.lo_drive < 8) {
+    if (setting.atten_step) {
       set_switch_off(); // use switch as attenuator
     } else {
       set_switch_transmit();
     }
-    SI4432_Transmit(setting.lo_drive);
+    SI4432_Transmit(MIN_DRIVE);         // perform() sets the drive of the level
   #endif
     break;
   }
@@ -4157,36 +4174,33 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
 #endif
     }
     else if (setting.mode == M_GENHIGH) {  // High output mode: set output level
-#ifdef TINYSA4
+#ifdef TINYSA3
+      high_output_level(f);                 // Switch position and PA drive for the level at this frequency
+      SI4432_Sel = SI4432_LO;
+      if (setting.atten_step)
+        set_switch_receive();               // Only the leak of the switch reaches the output
+      else
+        set_switch_transmit();
+      SI4432_Drive(setting.lo_drive);
+#else
       if (force_signal_path) {
         enable_rx_output(!test_output_switch);
         SI4463_set_output_level(test_output_drive);
       } else
-#endif
       {
       // Calculate level relative to maximum output power
       float level_relative_to_max_dBm = setting.level - level_max();
-      
+
       // Determine if path switching is needed for large attenuation
       if (level_relative_to_max_dBm <= -SWITCH_ATTENUATION) {
         setting.atten_step = true;  // Use attenuated signal path
         level_relative_to_max_dBm += SWITCH_ATTENUATION;
-#ifdef TINYSA3
-        SI4432_Sel = SI4432_LO;
-        set_switch_receive();
-#else
         enable_ADF_output(true, false);
 ;
-#endif
       } else {
         setting.atten_step = false;  // Use direct signal path
-#ifdef TINYSA3
-        SI4432_Sel = SI4432_LO;
-        set_switch_transmit();
-#else
         enable_ADF_output(true, true);
 
-#endif
       }
 
       // Find drive setting that meets or exceeds requested level
@@ -4199,19 +4213,14 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
       // Update actual output level to closest achievable value
       setting.level = drive_dBm[drive_index] + config.high_level_output_offset - (setting.atten_step ? SWITCH_ATTENUATION : 0);
 
-#ifdef __SI4432__
-        SI4432_Sel = SI4432_LO;
-        SI4432_Drive(drive_index);
-#endif
-#ifdef TINYSA4
 #ifndef __NEW_SWITCHES__
         if (config.high_out_adf4350)
           SI4463_set_output_level(drive_index);
         else
 #endif
  //         ADF4351_aux_drive(drive_index);
-#endif
       }
+#endif
     }
   }
 
