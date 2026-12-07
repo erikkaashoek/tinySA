@@ -1,3 +1,6 @@
+V1.4347 2026-12-07 For all tinySA models
+- Touching "Calc" in the left panel now opens the CALC menu of trace 1, the trace it shows. It opened the CALC menu of the trace last selected in the TRACE menu, so OFF could leave trace 1 unchanged
+
 V1.4345 2026-12-01 For all tinySA models
 - The receiver now keeps its IF at the centre of its IF filter. A unit whose filter sits up to 0.5 MHz away from the stored centre no longer reads 2-6 dB low below 900 MHz with spur reduction off, nor everywhere above 950 MHz (Ultra only)
 - After a LEVEL CAL the readings are corrected for the shape of the IF filter wherever the IF is moved, and the internal spurs at RBW 600 kHz and 850 kHz are removed too. LEVEL CAL is shorter and no longer stops with "Signal level incorrect" on a unit with a very flat response (Ultra only)
