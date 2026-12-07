@@ -6633,6 +6633,8 @@ int invoke_quick_menu(int y)
       if ((uint32_t)quick_menu[i] < KM_NONE) {
         ui_mode_keypad((int)quick_menu[i]);
       } else {
+        if (quick_menu[i] == menu_average)      // The side panel shows the calc of trace 1
+          current_trace = TRACE_ACTUAL;
         selection = -1;
         menu_current_level = 0;
         menu_push_submenu(quick_menu[i]);
