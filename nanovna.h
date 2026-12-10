@@ -119,6 +119,7 @@
 #define __VBW__
 #define __SWEEP_RESTART__
 #define __BURST__                 // Burst modulation: TIM8 on PB9 keys the OOK of the Si4468 (GPIO1, normally CTS)
+#define __EXT_TRIGGER__           // Trigger EXTERNAL: a rising edge on the audio jack (PA4, EXTI4) starts each sweep
 #define __UI_OFF__                // ui off: no LCD drawing while a PC is in control, a touch gives the UI back
 // #define DIRECT_CORRECTION        // Not enough space for config in one flash page.
 #define DB_PER_DEGREE_BELOW               0.056
@@ -405,7 +406,7 @@ extern const char * const info_about[];
 void toggle_extra_lna(void);
 void set_extra_lna(int t);
 
-enum { A_DAC, A_PWM };
+enum { A_DAC, A_PWM, A_INPUT };
 void set_audio_mode(uint16_t new_mode);
 void pwm_start(int f);
 void pwm_stop(void);
@@ -1993,7 +1994,15 @@ enum {
 
 enum {
   T_AUTO, T_NORMAL, T_SINGLE, T_DONE, T_UP, T_DOWN, T_MODE, T_PRE, T_POST, T_MID, T_BEEP, T_AUTO_SAVE,
+  T_EXTERNAL,     // appended: presets store these values
 };
+// NORMAL, SINGLE or DONE: the trigger compares a level (AUTO and EXTERNAL do not)
+#ifdef __EXT_TRIGGER__
+#define IS_LEVEL_TRIGGER(t) ((uint8_t)((t) - T_NORMAL) <= T_DONE - T_NORMAL)
+extern volatile uint8_t ext_trigger_seen;   // set by the EXTI4 interrupt on a rising edge of the audio jack
+#else
+#define IS_LEVEL_TRIGGER(t) ((t) != T_AUTO)
+#endif
 
 //!!! Warning can show not correct results on CH_CFG_ST_FREQUENCY not round by 1000 or > 1000000UL
 #define sa_ST2US(n) ((n)*(1000000UL/(CH_CFG_ST_FREQUENCY)))

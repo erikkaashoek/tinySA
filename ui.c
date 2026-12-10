@@ -71,6 +71,9 @@ static uint16_t menu_button_height = MENU_BUTTON_HEIGHT_N(MENU_BUTTON_MIN);
 #endif
 
 volatile uint8_t operation_requested = OP_NONE;
+#ifdef __EXT_TRIGGER__
+volatile uint8_t ext_trigger_seen;
+#endif
 volatile uint8_t break_execute = false;
 volatile uint8_t abort_enabled = false;
 
@@ -4257,6 +4260,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_settings_draw_line_acb){
     kp_help_text = "Level";
     ui_mode_keypad(KM_TRIGGER);
     setting.draw_line = true;
+#ifdef __EXT_TRIGGER__
+    if (setting.trigger != T_EXTERNAL)    // the line does not conflict with the external trigger
+#endif
     set_trigger(T_AUTO);
   }
 }
@@ -5714,6 +5720,9 @@ static const menuitem_t menu_trigger[] = {
   { MT_ADV_CALLBACK, T_AUTO,     "AUTO",           menu_trigger_acb},
   { MT_ADV_CALLBACK, T_NORMAL,   "NORMAL",         menu_trigger_acb},
   { MT_ADV_CALLBACK, T_SINGLE,   "SINGLE",         menu_trigger_acb},
+#ifdef __EXT_TRIGGER__
+  { MT_ADV_CALLBACK, T_EXTERNAL, "EXTERNAL",       menu_trigger_acb},
+#endif
 //  { MT_ADV_CALLBACK, T_DONE,     "READY",          menu_trigger_acb},
 #ifdef __TRIGGER_TRACE__
   { MT_ADV_CALLBACK, 254,        MT_CUSTOM_LABEL,    menu_trigger_level_acb},
@@ -6921,6 +6930,11 @@ redraw_cal_status:
     ili9341_drawstring("TRIG:", x, y);
 
     y += YSTEP;
+#ifdef __EXT_TRIGGER__
+    if (setting.trigger == T_EXTERNAL)
+      ili9341_drawstring("EXT", x, y);
+    else
+#endif
     if (rounding)
       lcd_printf(x, y, "%6.1f", value(setting.trigger_level));
     else
@@ -8977,6 +8991,11 @@ static void extcb1(EXTDriver *extp, expchannel_t channel)
   if (channel == 12)
     SD_PowerOff();
 #endif
+#ifdef __EXT_TRIGGER__
+  if (channel == 4)                       // audio jack, enabled only in trigger EXTERNAL
+    ext_trigger_seen = true;
+  else
+#endif
   if (channel < 9) {
     operation_requested|=OP_LEVER;
     break_execute = true;
@@ -8990,7 +9009,11 @@ static const EXTConfig extcfg = {
     {EXT_CH_MODE_RISING_EDGE | EXT_CH_MODE_AUTOSTART | EXT_MODE_GPIOA, extcb1},
     {EXT_CH_MODE_RISING_EDGE | EXT_CH_MODE_AUTOSTART | EXT_MODE_GPIOA, extcb1},
     {EXT_CH_MODE_RISING_EDGE | EXT_CH_MODE_AUTOSTART | EXT_MODE_GPIOA, extcb1},
+#ifdef __EXT_TRIGGER__
+    {EXT_CH_MODE_RISING_EDGE | EXT_MODE_GPIOA, extcb1},  // PA4 trigger input, enabled by set_audio_mode(A_INPUT)
+#else
     {EXT_CH_MODE_DISABLED, NULL},
+#endif
     {EXT_CH_MODE_DISABLED, NULL},
     {EXT_CH_MODE_DISABLED, NULL},
     {EXT_CH_MODE_DISABLED, NULL},

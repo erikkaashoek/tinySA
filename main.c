@@ -3460,8 +3460,18 @@ void set_audio_mode(uint16_t new_mode)
 {
   if (new_mode == audio_mode)
     return;
-  if (new_mode == A_PWM) {
+#ifdef __EXT_TRIGGER__
+  if (audio_mode == A_INPUT)
+    extChannelDisable(&EXTD1, 4);                     // no trigger interrupts from the audio signal
+#endif
+  if (new_mode != A_DAC) {
     DAC->CR&= ~DAC_CR_EN1; // Disable DAC CH1
+#ifdef __EXT_TRIGGER__
+    if (new_mode == A_INPUT) {                        // trigger input, low when nothing is connected
+      palSetPadMode(GPIOA, 4, PAL_MODE_INPUT_PULLDOWN);
+      extChannelEnable(&EXTD1, 4);                    // a rising edge sets ext_trigger_seen
+    } else
+#endif
     pwm_init();
   } else {
     palSetPadMode(GPIOA, 4, PAL_MODE_INPUT);        // Back to DAC mode

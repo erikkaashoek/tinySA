@@ -2177,7 +2177,7 @@ void set_trigger(int trigger)
     setting.trigger = trigger;
   } else {
     sweep_mode = SWEEP_ENABLE;
-    if (trigger != T_AUTO)
+    if (IS_LEVEL_TRIGGER(trigger))
       setting.draw_line = false;
     setting.trigger = trigger;
   }
@@ -5051,8 +5051,19 @@ again:                                                              // Spur redu
 
 
     skip_LO_setting:
-    if (i == 0 && t == 0)                                                   // if first point in scan (here is get 1 point data)
+    if (i == 0 && t == 0) {                                                 // if first point in scan (here is get 1 point data)
+#ifdef __EXT_TRIGGER__
+      // Point 0 is tuned: wait for the next rising edge on the audio jack. Only sweeps wait (scanraw,
+      // calibration and other single measurements do not), any input ends the wait and aborts the sweep.
+      // Not again in the second pass of spur removal, which jumps back above this point
+      if (setting.trigger == T_EXTERNAL && break_on_operation && MODE_INPUT(setting.mode) && !spur_second_pass) {
+        ext_trigger_seen = false;
+        while (!ext_trigger_seen && !operation_requested)
+          ;
+      }
+#endif
       start_of_sweep_timestamp = chVTGetSystemTimeX();                      // initialize start sweep time
+    }
 
     if (MODE_OUTPUT(setting.mode)) {               // No substepping and no RSSI in output mode
       if (break_on_operation && operation_requested) {        // break subscanning if requested
@@ -5081,7 +5092,7 @@ again:                                                              // Spur redu
 
 #ifdef __FAST_SWEEP__
 #ifdef __SI4432__
-    if (i == 0 && setting.frequency_step == 0 && setting.trigger == T_AUTO && S_STATE(setting.spur_removal) == 0 && SI4432_step_delay == 0 && setting.repeat == 1 && setting.sweep_time_us < 100*ONE_MS_TIME) {
+    if (i == 0 && setting.frequency_step == 0 && !IS_LEVEL_TRIGGER(setting.trigger) && S_STATE(setting.spur_removal) == 0 && SI4432_step_delay == 0 && setting.repeat == 1 && setting.sweep_time_us < 100*ONE_MS_TIME) {
       // if ultra fast scanning is needed prefill the SI4432 RSSI read buffer
       if (scandirty)
         my_microsecond_delay(6400);            // Extra time to avoid gap when filling SI4468
@@ -5089,7 +5100,7 @@ again:                                                              // Spur redu
     }
 #endif
 #ifdef __SI4463__
-    if (i == 0 && setting.frequency_step == 0 && setting.trigger == T_AUTO && S_STATE(setting.spur_removal) == 0 && SI4432_step_delay == 0 && setting.repeat == 1 && setting.sweep_time_us < 100*ONE_MS_TIME && setting.exp_aver == 1) {
+    if (i == 0 && setting.frequency_step == 0 && !IS_LEVEL_TRIGGER(setting.trigger) && S_STATE(setting.spur_removal) == 0 && SI4432_step_delay == 0 && setting.repeat == 1 && setting.sweep_time_us < 100*ONE_MS_TIME && setting.exp_aver == 1) {
       if (scandirty)
         my_microsecond_delay(20000);            // Extra time to avoid gap when filling SI4468
       SI446x_Fill(MODE_SELECT(setting.mode), -1);   // First get_RSSI will fail
@@ -5123,7 +5134,7 @@ again:                                                              // Spur redu
 #define T_LEVEL_CLEAN       ~(1<<T_POINTS)     // cleanup old trigger data
 #endif
 
-    if (i == 0 && setting.frequency_step == 0 && setting.trigger != T_AUTO) { // if in zero span mode and wait for trigger to happen and NOT in trigger mode
+    if (i == 0 && setting.frequency_step == 0 && IS_LEVEL_TRIGGER(setting.trigger)) { // if in zero span mode and wait for trigger to happen and NOT in trigger mode
 
 #if 1
       volatile uint8_t trigger_lvl = PURE_TO_DEVICE_RSSI((int16_t)((float_TO_PURE_RSSI(setting.trigger_level) - correct_RSSI - correct_RSSI_freq)));
@@ -5461,6 +5472,11 @@ static bool sweep(bool break_on_operation)
   }
 #endif
 #ifdef __BEEP__
+#ifdef __EXT_TRIGGER__
+  if (setting.trigger == T_EXTERNAL)
+    set_audio_mode(A_INPUT);                  // the audio jack is the trigger input: no beep, no listen
+  else
+#endif
   if (setting.trigger_beep) {
     set_audio_mode(A_PWM);
     pwm_stop();
@@ -5945,7 +5961,7 @@ static volatile int dummy;
       goto sweep_again;                                             // Keep repeating sweep loop till user aborts by input
   }
   // --------------- check if maximum is above trigger level -----------------
-  if (setting.trigger != T_AUTO && setting.frequency_step > 0) {    // Trigger active
+  if (IS_LEVEL_TRIGGER(setting.trigger) && setting.frequency_step > 0) {    // Trigger active
 //    if (measured[peakTrace][peakIndex] < setting.trigger_level) {
     if (!triggered) {
       goto again;                                                   // not yet, sweep again
