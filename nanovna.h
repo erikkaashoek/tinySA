@@ -1999,9 +1999,15 @@ enum {
 // NORMAL, SINGLE or DONE: the trigger compares a level (AUTO and EXTERNAL do not)
 #ifdef __EXT_TRIGGER__
 #define IS_LEVEL_TRIGGER(t) ((uint8_t)((t) - T_NORMAL) <= T_DONE - T_NORMAL)
-extern volatile uint8_t ext_trigger_seen;   // set by the EXTI4 interrupt on a rising edge of the audio jack
+// EXTERNAL with an INTERVAL: one pulse per point, a gap of at least 2 intervals before the first point
+#define EXT_PER_POINT()     (setting.trigger == T_EXTERNAL && setting.trigger_grid)
+// Set by the EXTI4 interrupt on a rising edge of the audio jack: time in CPU cycles (DWT) and the time since the previous edge
+extern volatile uint8_t ext_trigger_seen;
+extern volatile uint32_t ext_trigger_time, ext_trigger_gap;
+extern uint32_t ext_point_cycles;           // the time the last sweep needed per point, in CPU cycles (slowest point)
 #else
 #define IS_LEVEL_TRIGGER(t) ((t) != T_AUTO)
+#define EXT_PER_POINT()     false
 #endif
 
 //!!! Warning can show not correct results on CH_CFG_ST_FREQUENCY not round by 1000 or > 1000000UL

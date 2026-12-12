@@ -73,6 +73,8 @@ static uint16_t menu_button_height = MENU_BUTTON_HEIGHT_N(MENU_BUTTON_MIN);
 volatile uint8_t operation_requested = OP_NONE;
 #ifdef __EXT_TRIGGER__
 volatile uint8_t ext_trigger_seen;
+volatile uint32_t ext_trigger_time, ext_trigger_gap;
+uint32_t ext_point_cycles;
 #endif
 volatile uint8_t break_execute = false;
 volatile uint8_t abort_enabled = false;
@@ -6471,6 +6473,12 @@ set_numeric_value(void)
     break;
   case KM_TRIGGER_GRID:
     setting.trigger_grid = (uistat.value + 0.5/(float)CH_CFG_ST_FREQUENCY)* CH_CFG_ST_FREQUENCY; // US2ST(uistat.value*1000000.0) ;
+#ifdef __EXT_TRIGGER__
+    // Shorter than the time the sweep needs per point (the status panel shows it with trigger EXTERNAL): a pulse
+    // per point is not possible, no interval
+    if (setting.trigger_grid * (1000000 / CH_CFG_ST_FREQUENCY) < ext_point_cycles / (STM32_SYSCLK / 1000000))
+      setting.trigger_grid = 0;
+#endif
     completed = true;
     break;
   case KM_GRIDLINES:
@@ -6927,18 +6935,32 @@ redraw_cal_status:
     } else {
       ili9341_set_foreground(LCD_BRIGHT_COLOR_RED);
     }
+#ifdef __EXT_TRIGGER__
+    // EXTERNAL keeps the two lines of the item (the quick menu zones below depend on it). Without an INTERVAL the
+    // time the sweep needs per point (the shortest INTERVAL) in white, an INTERVAL in green, or the time needed
+    // per point in red when the INTERVAL is shorter
+    if (setting.trigger == T_EXTERNAL) {
+      ili9341_drawstring("EXT:", x, y);
+      y += YSTEP;
+      float t = setting.trigger_grid / (float)CH_CFG_ST_FREQUENCY;
+      const float needed = ext_point_cycles / (float)STM32_SYSCLK;
+      ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
+      if (t <= needed) {
+        ili9341_set_foreground(setting.trigger_grid ? LCD_BRIGHT_COLOR_RED : LCD_FG_COLOR);
+        t = needed;
+      }
+      lcd_printf(x, y, "%5.3Fs", t);
+    } else
+#endif
+    {
     ili9341_drawstring("TRIG:", x, y);
 
     y += YSTEP;
-#ifdef __EXT_TRIGGER__
-    if (setting.trigger == T_EXTERNAL)
-      ili9341_drawstring("EXT", x, y);
-    else
-#endif
     if (rounding)
       lcd_printf(x, y, "%6.1f", value(setting.trigger_level));
     else
       lcd_printf(x, y, "%6.4F", value(setting.trigger_level));
+    }
 //    lcd_printf(x, y, "%4f", value(setting.trigger_level)/setting.unit_scale);
     y = add_quick_menu(y,(menuitem_t *)menu_trigger);
   }
@@ -8992,9 +9014,12 @@ static void extcb1(EXTDriver *extp, expchannel_t channel)
     SD_PowerOff();
 #endif
 #ifdef __EXT_TRIGGER__
-  if (channel == 4)                       // audio jack, enabled only in trigger EXTERNAL
+  if (channel == 4) {                     // audio jack, enabled only in trigger EXTERNAL
+    uint32_t now = DWT->CYCCNT;
+    ext_trigger_gap = now - ext_trigger_time;
+    ext_trigger_time = now;
     ext_trigger_seen = true;
-  else
+  } else
 #endif
   if (channel < 9) {
     operation_requested|=OP_LEVER;

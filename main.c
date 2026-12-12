@@ -3628,6 +3628,10 @@ int main(void)
    */
   dac_init();
   adc_init();
+#ifdef __EXT_TRIGGER__
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;   // CPU cycle counter: trigger pulse times, time per sweep point
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+#endif
   PULSE
   DAC->CR|= DAC_CR_EN1 | DAC_CR_EN2; // Use DAC: CH1 and CH2
   DAC->DHR12R1 = 0;                  // Setup DAC: CH1 value
