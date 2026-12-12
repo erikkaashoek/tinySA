@@ -1562,6 +1562,9 @@ enum {
 #ifdef __BURST__
   KM_BURST_PERIOD, KM_BURST_ON, KM_BURST_COUNT,
 #endif
+#ifdef __PULSE_CAL__
+  KM_PULSE_PERIOD,
+#endif
   KM_NONE // always at enum end
 };
 
@@ -1658,6 +1661,9 @@ static const struct {
 [KM_BURST_PERIOD] = {keypads_plusmin_unit, "BURST\nPERIOD"},
 [KM_BURST_ON]     = {keypads_plusmin_unit, "BURST\nON TIME"},
 [KM_BURST_COUNT]  = {keypads_positive    , "BURST\nCOUNT"},
+#endif
+#ifdef __PULSE_CAL__
+[KM_PULSE_PERIOD] = {keypads_time        , "PULSE\nPERIOD"},
 #endif
 };
 
@@ -5409,6 +5415,55 @@ static const menuitem_t menu_settings2[] =
   { MT_NONE,     0, NULL, menu_back} // next-> menu_back
 };
 
+#ifdef __PULSE_CAL__
+// PULSE CAL: the period keypad (INTERVAL, else 1 s, as default), the sweep loop measures (pulse_cal.c), APPLY
+static UI_FUNCTION_ADV_CALLBACK(menu_pulse_cal_acb)
+{
+  (void)item;
+  (void)data;
+  if (b) {
+    b->param_1.text = pulse_cal_text;
+    return;
+  }
+  pulse_cal_apply();                          // as FREQ CORR
+  menu_move_back(false);
+}
+
+static const menuitem_t menu_pulse_cal[] = {
+  { MT_ADV_CALLBACK, 0, "APPLY\n\b%s", menu_pulse_cal_acb},
+  { MT_NONE,         0, NULL, menu_back} // next-> menu_back
+};
+
+static UI_FUNCTION_CALLBACK(menu_pulse_cal_cb)
+{
+  (void)item;
+  (void)data;
+  char buf[12];
+  int n = setting.trigger_grid ? plot_printf(buf, sizeof buf, "%.4f", setting.trigger_grid / (float)CH_CFG_ST_FREQUENCY)
+                               : plot_printf(buf, sizeof buf, "1");
+  ui_preset_keypad_text(buf, n);
+  kp_help_text = "Exact pulse period";
+  ui_mode_keypad(KM_PULSE_PERIOD);
+}
+
+// End of a measurement: drop the touch or key that stopped it, then the error or the APPLY menu
+void pulse_cal_end(const char *error)
+{
+  if (operation_requested & OP_TOUCH)
+    while (touch_check() != EVT_TOUCH_NONE)   // until released
+      ;
+  chSysLock();
+  operation_requested &= ~(OP_LEVER|OP_TOUCH);  // keep a console request
+  chSysUnlock();
+  touch_start_watchdog();
+  if (error)
+    drawMessageBox("PULSE CAL", (char *)error, 2000);
+  else
+    menu_push_submenu(menu_pulse_cal);
+  redraw_request |= REDRAW_AREA;
+}
+#endif
+
 #ifdef TINYSA4
 static const menuitem_t menu_settings[] =
 {
@@ -5420,6 +5475,9 @@ static const menuitem_t menu_settings[] =
   { MT_SUBMENU          ,0,         "HARMONIC",             menu_harmonic},
 #endif
   { MT_KEYPAD,      KM_FREQ_CORR,   "FREQ CORR\n\b%s",      "Enter ppb correction"},
+#ifdef __PULSE_CAL__
+  { MT_CALLBACK,    0,              "PULSE\nCAL",           menu_pulse_cal_cb},
+#endif
 //  { MT_SUBMENU,     0,              "CALIBRATE\nHARMONIC",  menu_calibrate_harmonic},
 #ifdef __NOISE_FIGURE__
   { MT_KEYPAD,      KM_NF,          "NF\n\b%s",             "Enter tinySA noise figure"},
@@ -6481,6 +6539,12 @@ set_numeric_value(void)
 #endif
     completed = true;
     break;
+#ifdef __PULSE_CAL__
+  case KM_PULSE_PERIOD:                       // from the text: a float would be 50 ppb off
+    if ((pulse_cal_c0 = pulse_cal_cycles(kp_buf)) != 0)
+      sweep_mode = SWEEP_PULSE_CAL;           // the sweep loop runs it
+    break;
+#endif
   case KM_GRIDLINES:
     set_gridlines(uistat.value);
     break;

@@ -324,6 +324,11 @@ static THD_FUNCTION(Thread1, arg)
         calibrate_harmonic();
         sweep_mode = SWEEP_ENABLE;
 #endif
+#ifdef __PULSE_CAL__
+      } else if (sweep_mode & SWEEP_PULSE_CAL) {
+        sweep_mode = SWEEP_ENABLE;              // sweeping again behind the APPLY menu
+        pulse_cal_run();
+#endif
       } else {
 //      if (setting.mode != -1)
         __WFI();
@@ -2794,6 +2799,9 @@ VNA_SHELL_FUNCTION(cmd_usart)
 }
 #endif
 #include "sa_cmd.c"
+#ifdef __PULSE_CAL__
+#include "pulse_cal.c"
+#endif
 
 //=============================================================================
 VNA_SHELL_FUNCTION(cmd_help);

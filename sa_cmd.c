@@ -780,6 +780,12 @@ VNA_SHELL_FUNCTION(cmd_actual_freq)
 
 VNA_SHELL_FUNCTION(cmd_freq_correction)
 {
+#ifdef __PULSE_CAL__
+  if (argc >= 1 && get_str_index(argv[0], "pulse") == 0) {   // freq_corr pulse {period} [seconds]: measure only
+    pulse_cal_console(argc, argv);
+    return;
+  }
+#endif
   if (argc != 1 || argv[0][0] == '?') {
     shell_printf("%d ppb\r\n", (int)(((int64_t)config.setting_frequency_30mhz - (int64_t)3000000000ULL)/3));
     return;
