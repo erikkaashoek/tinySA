@@ -2016,6 +2016,10 @@ enum {
 extern volatile uint8_t ext_trigger_seen;
 extern volatile uint32_t ext_trigger_time, ext_trigger_gap;
 extern uint32_t ext_point_cycles;           // the time the last sweep needed per point, in CPU cycles (slowest point)
+extern volatile uint32_t ext_trigger_count; // rising edges, to find lost pulses
+// What keeps trigger EXTERNAL from sweeping, in the status panel until a sweep completes
+enum { EXT_OK, EXT_NO_PULSE, EXT_NO_PAUSE, EXT_SHORT_TRAIN, EXT_SLOW_PULSE, EXT_FAST_PULSE };
+extern uint8_t ext_trigger_error;
 #else
 #define IS_LEVEL_TRIGGER(t) ((t) != T_AUTO)
 #define EXT_PER_POINT()     false

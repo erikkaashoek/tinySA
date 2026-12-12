@@ -2180,6 +2180,9 @@ void set_trigger(int trigger)
     if (IS_LEVEL_TRIGGER(trigger))
       setting.draw_line = false;
     setting.trigger = trigger;
+#ifdef __EXT_TRIGGER__
+    ext_trigger_error = EXT_OK;       // an old error of EXTERNAL
+#endif
   }
   redraw_request|=REDRAW_TRIGGER | REDRAW_CAL_STATUS;
   //dirty = true;             // No HW update required, only status panel refresh
@@ -3784,8 +3787,20 @@ static pureRSSI_t correct_RSSI;
 static pureRSSI_t correct_RSSI_freq;
 systime_t start_of_sweep_timestamp;
 #ifdef __EXT_TRIGGER__
-static bool ext_trigger_resync;           // perform() saw a new pulse train in the middle of a sweep
+static bool ext_trigger_abort;            // perform() drops the sweep: wrong pulses, or an error to show
 static uint32_t ext_read_time, ext_point_max; // CPU cycles: last RSSI read of a sweep point, slowest point so far
+static uint32_t ext_last_count;           // ext_trigger_count at the pulse of the previous point
+
+// A new error drops the sweep, so the status panel shows it; a known one is not shown again, the wait goes on
+static bool ext_trigger_set_error(uint8_t e)
+{
+  if (ext_trigger_error == e)
+    return false;
+  ext_trigger_error = e;
+  redraw_request |= REDRAW_CAL_STATUS;
+  ext_trigger_abort = true;
+  return true;
+}
 #endif
 static systime_t sweep_elapsed = 0;                             // Time since first start of sweeping, used only for auto attenuate
 uint8_t signal_is_AM = false;
@@ -5063,8 +5078,10 @@ again:                                                              // Spur redu
       // With an INTERVAL every point waits for its own pulse, just before its RSSI is read
       if (setting.trigger == T_EXTERNAL && !setting.trigger_grid && break_on_operation && MODE_INPUT(setting.mode) && !spur_second_pass) {
         ext_trigger_seen = false;
+        const systime_t wait = chVTGetSystemTimeX();
         while (!ext_trigger_seen && !operation_requested)
-          ;
+          if (chVTGetSystemTimeX() - wait > S2ST(2) && ext_trigger_set_error(EXT_NO_PULSE))
+            break;
       }
 #endif
       start_of_sweep_timestamp = chVTGetSystemTimeX();                      // initialize start sweep time
@@ -5273,25 +5290,38 @@ again:                                                              // Spur redu
 #ifdef __EXT_TRIGGER__
       // EXTERNAL with an INTERVAL: the point is tuned and settled, its RSSI is read on its pulse. Point 0 takes a
       // pulse after a gap of at least 1.5 intervals that came less than an interval ago (the train may have started
-      // during the screen update). A gap at a later point is a new train: abort this sweep, keep the pulse for point 0
+      // during the screen update). A gap at a later point is a new train: abort this sweep, keep the pulse for point 0.
+      // Two pulses during one point: one was lost, abort. No pulse, or no pause, for 2 s and 3 intervals: an error
       if (t == 0 && !spur_second_pass && break_on_operation) {
         const uint32_t ready = DWT->CYCCNT;
         if (EXT_PER_POINT()) {
           const uint32_t interval = setting.trigger_grid * (STM32_SYSCLK / CH_CFG_ST_FREQUENCY);   // in CPU cycles
+          const systime_t wait = chVTGetSystemTimeX(), timeout = S2ST(2) + 3 * setting.trigger_grid;
+          systime_t pulse = wait;                                   // the last pulse, for NO PULSE
           uint32_t gap;
           do {
             while (!ext_trigger_seen && !operation_requested)
-              ;
+              if (chVTGetSystemTimeX() - pulse > timeout && ext_trigger_set_error(EXT_NO_PULSE))
+                goto ext_wait_done;
+            pulse = chVTGetSystemTimeX();
             ext_trigger_seen = false;
             gap = ext_trigger_gap;
-          } while (i == 0 && !operation_requested && (gap < interval + interval/2 || DWT->CYCCNT - ext_trigger_time > interval));
+          } while (i == 0 && !operation_requested && (gap < interval + interval/2 || DWT->CYCCNT - ext_trigger_time > interval)
+                   && !(chVTGetSystemTimeX() - wait > timeout && ext_trigger_set_error(EXT_NO_PAUSE)));
+          const uint32_t count = ext_trigger_count;
           if (i == 0)
             start_of_sweep_timestamp = chVTGetSystemTimeX();
           else if (gap >= interval + interval/2) {
             ext_trigger_seen = true;
-            ext_trigger_resync = true;
+            ext_trigger_abort = true;
+            ext_trigger_set_error(i == 1 ? EXT_SLOW_PULSE : EXT_SHORT_TRAIN);
+          } else if (count - ext_last_count > 1) {
+            ext_trigger_abort = true;
+            ext_trigger_set_error(EXT_FAST_PULSE);
           }
+          ext_last_count = count;
         }
+        ext_wait_done:
         // Time per point: the longest time of the sweep from the read of a point until the next point can be
         // read (waiting for a pulse not counted), the shortest INTERVAL possible. Set at the last point, or at
         // once when 1/8 slower (a sweep that can not follow the pulses never gets to its last point). The
@@ -5586,8 +5616,8 @@ static bool sweep(bool break_on_operation)
 
       RSSI = PURE_TO_float(rssi);
 #ifdef __EXT_TRIGGER__
-    if (ext_trigger_resync) {               // a new pulse train started: drop this sweep, the next one starts with it
-      ext_trigger_resync = false;
+    if (ext_trigger_abort) {                // wrong pulses, or an error to show: drop this sweep
+      ext_trigger_abort = false;
       goto abort;
     }
 #endif
@@ -6011,6 +6041,12 @@ static volatile int dummy;
 
 
   // ---------------------- end of postprocessing -----------------------------
+#ifdef __EXT_TRIGGER__
+  if (ext_trigger_error) {                  // a complete sweep: the external trigger works again
+    ext_trigger_error = EXT_OK;
+    redraw_request |= REDRAW_CAL_STATUS;
+  }
+#endif
 
   if (MODE_OUTPUT(setting.mode) && setting.modulation != MO_NONE) { // if in output mode with modulation
     if (!in_selftest)

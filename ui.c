@@ -75,6 +75,8 @@ volatile uint8_t operation_requested = OP_NONE;
 volatile uint8_t ext_trigger_seen;
 volatile uint32_t ext_trigger_time, ext_trigger_gap;
 uint32_t ext_point_cycles;
+volatile uint32_t ext_trigger_count;
+uint8_t ext_trigger_error;
 #endif
 volatile uint8_t break_execute = false;
 volatile uint8_t abort_enabled = false;
@@ -6831,6 +6833,14 @@ redraw_cal_status:
     ili9341_drawstring("ARMED", x, y);
     y += YSTEP + YSTEP/2 ;
   }
+#ifdef __EXT_TRIGGER__
+  if (setting.trigger == T_EXTERNAL && ext_trigger_error) {       // what keeps the external trigger from sweeping
+    static const char * const ext_error_text[] = { "NO\nPULSE", "NO\nPAUSE", "SHORT\nTRAIN", "SLOW\nPULSE", "FAST\nPULSE" };
+    ili9341_set_foreground(LCD_BRIGHT_COLOR_RED);
+    ili9341_drawstring(ext_error_text[ext_trigger_error - 1], x, y);
+    y += 2*YSTEP + YSTEP/2;
+  }
+#endif
   // AM warning
   if (signal_is_AM) {
     ili9341_set_foreground(LCD_BRIGHT_COLOR_RED);
@@ -9082,6 +9092,7 @@ static void extcb1(EXTDriver *extp, expchannel_t channel)
     uint32_t now = DWT->CYCCNT;
     ext_trigger_gap = now - ext_trigger_time;
     ext_trigger_time = now;
+    ext_trigger_count++;
     ext_trigger_seen = true;
   } else
 #endif
