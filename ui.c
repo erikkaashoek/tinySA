@@ -71,6 +71,13 @@ static uint16_t menu_button_height = MENU_BUTTON_HEIGHT_N(MENU_BUTTON_MIN);
 #endif
 
 volatile uint8_t operation_requested = OP_NONE;
+#ifdef __EXT_TRIGGER__
+volatile uint8_t ext_trigger_seen;
+volatile uint32_t ext_trigger_time, ext_trigger_gap;
+uint32_t ext_point_cycles;
+volatile uint32_t ext_trigger_count;
+uint8_t ext_trigger_error;
+#endif
 volatile uint8_t break_execute = false;
 volatile uint8_t abort_enabled = false;
 
@@ -1557,6 +1564,9 @@ enum {
 #ifdef __BURST__
   KM_BURST_PERIOD, KM_BURST_ON, KM_BURST_COUNT,
 #endif
+#ifdef __PULSE_CAL__
+  KM_PULSE_PERIOD,
+#endif
   KM_NONE // always at enum end
 };
 
@@ -1653,6 +1663,9 @@ static const struct {
 [KM_BURST_PERIOD] = {keypads_plusmin_unit, "BURST\nPERIOD"},
 [KM_BURST_ON]     = {keypads_plusmin_unit, "BURST\nON TIME"},
 [KM_BURST_COUNT]  = {keypads_positive    , "BURST\nCOUNT"},
+#endif
+#ifdef __PULSE_CAL__
+[KM_PULSE_PERIOD] = {keypads_time        , "PULSE\nPERIOD"},
 #endif
 };
 
@@ -4257,6 +4270,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_settings_draw_line_acb){
     kp_help_text = "Level";
     ui_mode_keypad(KM_TRIGGER);
     setting.draw_line = true;
+#ifdef __EXT_TRIGGER__
+    if (setting.trigger != T_EXTERNAL)    // the line does not conflict with the external trigger
+#endif
     set_trigger(T_AUTO);
   }
 }
@@ -5401,6 +5417,59 @@ static const menuitem_t menu_settings2[] =
   { MT_NONE,     0, NULL, menu_back} // next-> menu_back
 };
 
+#ifdef __PULSE_CAL__
+// PULSE CAL: the period keypad (INTERVAL, else 1 s, as default), the sweep loop measures (pulse_cal.c), APPLY
+static UI_FUNCTION_ADV_CALLBACK(menu_pulse_cal_acb)
+{
+  (void)item;
+  (void)data;
+  if (b) {
+    b->param_1.text = pulse_cal_text;
+    return;
+  }
+  pulse_cal_apply();                          // as FREQ CORR
+  menu_move_back(false);
+}
+
+static const menuitem_t menu_pulse_cal[] = {
+  { MT_ADV_CALLBACK, 0, "APPLY\n\b%s", menu_pulse_cal_acb},
+  { MT_NONE,         0, NULL, menu_back} // next-> menu_back
+};
+
+static UI_FUNCTION_CALLBACK(menu_pulse_cal_cb)
+{
+  (void)item;
+  (void)data;
+  char buf[12];
+  int n = setting.trigger_grid ? plot_printf(buf, sizeof buf, "%.4f", setting.trigger_grid / (float)CH_CFG_ST_FREQUENCY)
+                               : plot_printf(buf, sizeof buf, "1");
+  ui_preset_keypad_text(buf, n);
+  kp_help_text = "Exact pulse period";
+  ui_mode_keypad(KM_PULSE_PERIOD);
+}
+
+static bool pulse_cal_shown;                  // the result text is on the screen, under the APPLY menu
+
+// End of a measurement: drop the touch or key that stopped it, then the error or the APPLY menu over the result
+void pulse_cal_end(const char *error)
+{
+  if (operation_requested & OP_TOUCH)
+    while (touch_check() != EVT_TOUCH_NONE)   // until released
+      ;
+  chSysLock();
+  operation_requested &= ~(OP_LEVER|OP_TOUCH);  // keep a console request
+  chSysUnlock();
+  touch_start_watchdog();
+  if (error) {
+    drawMessageBox("PULSE CAL", (char *)error, 2000);
+    redraw_request |= REDRAW_AREA;
+  } else {
+    pulse_cal_shown = true;                   // no sweep and no redraw of the area until the menu is left
+    menu_push_submenu(menu_pulse_cal);
+  }
+}
+#endif
+
 #ifdef TINYSA4
 static const menuitem_t menu_settings[] =
 {
@@ -5412,6 +5481,9 @@ static const menuitem_t menu_settings[] =
   { MT_SUBMENU          ,0,         "HARMONIC",             menu_harmonic},
 #endif
   { MT_KEYPAD,      KM_FREQ_CORR,   "FREQ CORR\n\b%s",      "Enter ppb correction"},
+#ifdef __PULSE_CAL__
+  { MT_CALLBACK,    0,              "PULSE\nCAL",           menu_pulse_cal_cb},
+#endif
 //  { MT_SUBMENU,     0,              "CALIBRATE\nHARMONIC",  menu_calibrate_harmonic},
 #ifdef __NOISE_FIGURE__
   { MT_KEYPAD,      KM_NF,          "NF\n\b%s",             "Enter tinySA noise figure"},
@@ -5714,6 +5786,9 @@ static const menuitem_t menu_trigger[] = {
   { MT_ADV_CALLBACK, T_AUTO,     "AUTO",           menu_trigger_acb},
   { MT_ADV_CALLBACK, T_NORMAL,   "NORMAL",         menu_trigger_acb},
   { MT_ADV_CALLBACK, T_SINGLE,   "SINGLE",         menu_trigger_acb},
+#ifdef __EXT_TRIGGER__
+  { MT_ADV_CALLBACK, T_EXTERNAL, "EXTERNAL",       menu_trigger_acb},
+#endif
 //  { MT_ADV_CALLBACK, T_DONE,     "READY",          menu_trigger_acb},
 #ifdef __TRIGGER_TRACE__
   { MT_ADV_CALLBACK, 254,        MT_CUSTOM_LABEL,    menu_trigger_level_acb},
@@ -6462,8 +6537,20 @@ set_numeric_value(void)
     break;
   case KM_TRIGGER_GRID:
     setting.trigger_grid = (uistat.value + 0.5/(float)CH_CFG_ST_FREQUENCY)* CH_CFG_ST_FREQUENCY; // US2ST(uistat.value*1000000.0) ;
+#ifdef __EXT_TRIGGER__
+    // Shorter than the time the sweep needs per point (the status panel shows it with trigger EXTERNAL): a pulse
+    // per point is not possible, no interval
+    if (setting.trigger_grid * (1000000 / CH_CFG_ST_FREQUENCY) < ext_point_cycles / (STM32_SYSCLK / 1000000))
+      setting.trigger_grid = 0;
+#endif
     completed = true;
     break;
+#ifdef __PULSE_CAL__
+  case KM_PULSE_PERIOD:                       // from the text: a float would be 50 ppb off
+    if ((pulse_cal_c0 = pulse_cal_cycles(kp_buf)) != 0)
+      sweep_mode = SWEEP_PULSE_CAL;           // the sweep loop runs it
+    break;
+#endif
   case KM_GRIDLINES:
     set_gridlines(uistat.value);
     break;
@@ -6750,6 +6837,14 @@ redraw_cal_status:
     ili9341_drawstring("ARMED", x, y);
     y += YSTEP + YSTEP/2 ;
   }
+#ifdef __EXT_TRIGGER__
+  if (setting.trigger == T_EXTERNAL && ext_trigger_error) {       // what keeps the external trigger from sweeping
+    static const char * const ext_error_text[] = { "NO\nPULSE", "NO\nPAUSE", "SHORT\nTRAIN", "SLOW\nPULSE", "FAST\nPULSE" };
+    ili9341_set_foreground(LCD_BRIGHT_COLOR_RED);
+    ili9341_drawstring(ext_error_text[ext_trigger_error - 1], x, y);
+    y += 2*YSTEP + YSTEP/2;
+  }
+#endif
   // AM warning
   if (signal_is_AM) {
     ili9341_set_foreground(LCD_BRIGHT_COLOR_RED);
@@ -6918,6 +7013,24 @@ redraw_cal_status:
     } else {
       ili9341_set_foreground(LCD_BRIGHT_COLOR_RED);
     }
+#ifdef __EXT_TRIGGER__
+    // EXTERNAL keeps the two lines of the item (the quick menu zones below depend on it). Without an INTERVAL the
+    // time the sweep needs per point (the shortest INTERVAL) in white, an INTERVAL in green, or the time needed
+    // per point in red when the INTERVAL is shorter
+    if (setting.trigger == T_EXTERNAL) {
+      ili9341_drawstring("EXT:", x, y);
+      y += YSTEP;
+      float t = setting.trigger_grid / (float)CH_CFG_ST_FREQUENCY;
+      const float needed = ext_point_cycles / (float)STM32_SYSCLK;
+      ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
+      if (t <= needed) {
+        ili9341_set_foreground(setting.trigger_grid ? LCD_BRIGHT_COLOR_RED : LCD_FG_COLOR);
+        t = needed;
+      }
+      lcd_printf(x, y, "%5.3Fs", t);
+    } else
+#endif
+    {
     ili9341_drawstring("TRIG:", x, y);
 
     y += YSTEP;
@@ -6925,6 +7038,7 @@ redraw_cal_status:
       lcd_printf(x, y, "%6.1f", value(setting.trigger_level));
     else
       lcd_printf(x, y, "%6.4F", value(setting.trigger_level));
+    }
 //    lcd_printf(x, y, "%4f", value(setting.trigger_level)/setting.unit_scale);
     y = add_quick_menu(y,(menuitem_t *)menu_trigger);
   }
@@ -7045,6 +7159,21 @@ int current_menu_is_form(void)
 {
   return menu_stack[menu_current_level]->type & MT_FORM;
 }
+
+#ifdef __PULSE_CAL__
+// The sweep loop waits while the PULSE CAL result is shown, so it stays readable. Leaving its APPLY menu in any
+// way (APPLY, BACK, a touch outside the menu) sweeps again after a redraw of the area
+bool pulse_cal_hold(void)
+{
+  if (!pulse_cal_shown)
+    return false;
+  if (ui_mode == UI_MENU && menu_stack[menu_current_level] == menu_pulse_cal)
+    return true;
+  pulse_cal_shown = false;
+  redraw_request |= REDRAW_AREA;
+  return false;
+}
+#endif
 
 static bool menuDisabled(uint8_t type){
   if ((type & MT_LOW) && !MODE_LOW(setting.mode))
@@ -8977,6 +9106,15 @@ static void extcb1(EXTDriver *extp, expchannel_t channel)
   if (channel == 12)
     SD_PowerOff();
 #endif
+#ifdef __EXT_TRIGGER__
+  if (channel == 4) {                     // audio jack, enabled only in trigger EXTERNAL
+    uint32_t now = DWT->CYCCNT;
+    ext_trigger_gap = now - ext_trigger_time;
+    ext_trigger_time = now;
+    ext_trigger_count++;
+    ext_trigger_seen = true;
+  } else
+#endif
   if (channel < 9) {
     operation_requested|=OP_LEVER;
     break_execute = true;
@@ -8990,7 +9128,11 @@ static const EXTConfig extcfg = {
     {EXT_CH_MODE_RISING_EDGE | EXT_CH_MODE_AUTOSTART | EXT_MODE_GPIOA, extcb1},
     {EXT_CH_MODE_RISING_EDGE | EXT_CH_MODE_AUTOSTART | EXT_MODE_GPIOA, extcb1},
     {EXT_CH_MODE_RISING_EDGE | EXT_CH_MODE_AUTOSTART | EXT_MODE_GPIOA, extcb1},
+#ifdef __EXT_TRIGGER__
+    {EXT_CH_MODE_RISING_EDGE | EXT_MODE_GPIOA, extcb1},  // PA4 trigger input, enabled by set_audio_mode(A_INPUT)
+#else
     {EXT_CH_MODE_DISABLED, NULL},
+#endif
     {EXT_CH_MODE_DISABLED, NULL},
     {EXT_CH_MODE_DISABLED, NULL},
     {EXT_CH_MODE_DISABLED, NULL},

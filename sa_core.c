@@ -2177,9 +2177,12 @@ void set_trigger(int trigger)
     setting.trigger = trigger;
   } else {
     sweep_mode = SWEEP_ENABLE;
-    if (trigger != T_AUTO)
+    if (IS_LEVEL_TRIGGER(trigger))
       setting.draw_line = false;
     setting.trigger = trigger;
+#ifdef __EXT_TRIGGER__
+    ext_trigger_error = EXT_OK;       // an old error of EXTERNAL
+#endif
   }
   redraw_request|=REDRAW_TRIGGER | REDRAW_CAL_STATUS;
   //dirty = true;             // No HW update required, only status panel refresh
@@ -3783,6 +3786,22 @@ deviceRSSI_t age[POINTS_COUNT];     // Array used for 1: calculating the age of 
 static pureRSSI_t correct_RSSI;
 static pureRSSI_t correct_RSSI_freq;
 systime_t start_of_sweep_timestamp;
+#ifdef __EXT_TRIGGER__
+static bool ext_trigger_abort;            // perform() drops the sweep: wrong pulses, or an error to show
+static uint32_t ext_read_time, ext_point_max; // CPU cycles: last RSSI read of a sweep point, slowest point so far
+static uint32_t ext_last_count;           // ext_trigger_count at the pulse of the previous point
+
+// A new error drops the sweep, so the status panel shows it; a known one is not shown again, the wait goes on
+static bool ext_trigger_set_error(uint8_t e)
+{
+  if (ext_trigger_error == e)
+    return false;
+  ext_trigger_error = e;
+  redraw_request |= REDRAW_CAL_STATUS;
+  ext_trigger_abort = true;
+  return true;
+}
+#endif
 static systime_t sweep_elapsed = 0;                             // Time since first start of sweeping, used only for auto attenuate
 uint8_t signal_is_AM = false;
 static uint8_t check_for_AM = false;
@@ -5051,8 +5070,22 @@ again:                                                              // Spur redu
 
 
     skip_LO_setting:
-    if (i == 0 && t == 0)                                                   // if first point in scan (here is get 1 point data)
+    if (i == 0 && t == 0) {                                                 // if first point in scan (here is get 1 point data)
+#ifdef __EXT_TRIGGER__
+      // Point 0 is tuned: wait for the next rising edge on the audio jack. Only sweeps wait (scanraw,
+      // calibration and other single measurements do not), any input ends the wait and aborts the sweep.
+      // Not again in the second pass of spur removal, which jumps back above this point.
+      // With an INTERVAL every point waits for its own pulse, just before its RSSI is read
+      if (setting.trigger == T_EXTERNAL && !setting.trigger_grid && break_on_operation && MODE_INPUT(setting.mode) && !spur_second_pass) {
+        ext_trigger_seen = false;
+        const systime_t wait = chVTGetSystemTimeX();
+        while (!ext_trigger_seen && !operation_requested)
+          if (chVTGetSystemTimeX() - wait > S2ST(2) && ext_trigger_set_error(EXT_NO_PULSE))
+            break;
+      }
+#endif
       start_of_sweep_timestamp = chVTGetSystemTimeX();                      // initialize start sweep time
+    }
 
     if (MODE_OUTPUT(setting.mode)) {               // No substepping and no RSSI in output mode
       if (break_on_operation && operation_requested) {        // break subscanning if requested
@@ -5089,6 +5122,7 @@ again:                                                              // Spur redu
     }
 #endif
 #ifdef __SI4463__
+    // Not with EXTERNAL either: each point is read when it is measured, which gives the time per point
     if (i == 0 && setting.frequency_step == 0 && setting.trigger == T_AUTO && S_STATE(setting.spur_removal) == 0 && SI4432_step_delay == 0 && setting.repeat == 1 && setting.sweep_time_us < 100*ONE_MS_TIME && setting.exp_aver == 1) {
       if (scandirty)
         my_microsecond_delay(20000);            // Extra time to avoid gap when filling SI4468
@@ -5123,7 +5157,7 @@ again:                                                              // Spur redu
 #define T_LEVEL_CLEAN       ~(1<<T_POINTS)     // cleanup old trigger data
 #endif
 
-    if (i == 0 && setting.frequency_step == 0 && setting.trigger != T_AUTO) { // if in zero span mode and wait for trigger to happen and NOT in trigger mode
+    if (i == 0 && setting.frequency_step == 0 && IS_LEVEL_TRIGGER(setting.trigger)) { // if in zero span mode and wait for trigger to happen and NOT in trigger mode
 
 #if 1
       volatile uint8_t trigger_lvl = PURE_TO_DEVICE_RSSI((int16_t)((float_TO_PURE_RSSI(setting.trigger_level) - correct_RSSI - correct_RSSI_freq)));
@@ -5253,6 +5287,58 @@ again:                                                              // Spur redu
     TRACE(6);
     //else
     {
+#ifdef __EXT_TRIGGER__
+      // EXTERNAL with an INTERVAL: the point is tuned and settled, its RSSI is read on its pulse. Point 0 takes a
+      // pulse after a gap of at least 1.5 intervals that came less than an interval ago (the train may have started
+      // during the screen update). A gap at a later point is a new train: abort this sweep, keep the pulse for point 0.
+      // Two pulses during one point: one was lost, abort. No pulse, or no pause, for 2 s and 3 intervals: an error
+      if (t == 0 && !spur_second_pass && break_on_operation) {
+        const uint32_t ready = DWT->CYCCNT;
+        if (EXT_PER_POINT()) {
+          const uint32_t interval = setting.trigger_grid * (STM32_SYSCLK / CH_CFG_ST_FREQUENCY);   // in CPU cycles
+          const systime_t wait = chVTGetSystemTimeX(), timeout = S2ST(2) + 3 * setting.trigger_grid;
+          systime_t pulse = wait;                                   // the last pulse, for NO PULSE
+          uint32_t gap;
+          do {
+            while (!ext_trigger_seen && !operation_requested)
+              if (chVTGetSystemTimeX() - pulse > timeout && ext_trigger_set_error(EXT_NO_PULSE))
+                goto ext_wait_done;
+            pulse = chVTGetSystemTimeX();
+            ext_trigger_seen = false;
+            gap = ext_trigger_gap;
+          } while (i == 0 && !operation_requested && (gap < interval + interval/2 || DWT->CYCCNT - ext_trigger_time > interval)
+                   && !(chVTGetSystemTimeX() - wait > timeout && ext_trigger_set_error(EXT_NO_PAUSE)));
+          const uint32_t count = ext_trigger_count;
+          if (i == 0)
+            start_of_sweep_timestamp = chVTGetSystemTimeX();
+          else if (gap >= interval + interval/2) {
+            ext_trigger_seen = true;
+            ext_trigger_abort = true;
+            ext_trigger_set_error(i == 1 ? EXT_SLOW_PULSE : EXT_SHORT_TRAIN);
+          } else if (count - ext_last_count > 1) {
+            ext_trigger_abort = true;
+            ext_trigger_set_error(EXT_FAST_PULSE);
+          }
+          ext_last_count = count;
+        }
+        ext_wait_done:
+        // Time per point: the longest time of the sweep from the read of a point until the next point can be
+        // read (waiting for a pulse not counted), the shortest INTERVAL possible. Set at the last point, or at
+        // once when 1/8 slower (a sweep that can not follow the pulses never gets to its last point). The
+        // status panel shows it: redraw it on a change of more than 1/8
+        if (i > 0 && ready - ext_read_time > ext_point_max)
+          ext_point_max = ready - ext_read_time;
+        ext_read_time = DWT->CYCCNT;
+        const uint32_t shown = ext_point_cycles;
+        if (i == sweep_points - 1 || ext_point_max > shown + shown/8) {
+          if (ext_point_max > shown + shown/8 || ext_point_max < shown - shown/8)
+            redraw_request |= REDRAW_CAL_STATUS;
+          ext_point_cycles = ext_point_max;
+          if (i == sweep_points - 1)
+            ext_point_max = 0;
+        }
+      }
+#endif
 #ifdef __SI4432__
       pureRSSI = SI4432_RSSI(lf, MODE_SELECT(setting.mode), break_on_operation);            // Get RSSI, either from pre-filled buffer
 #endif
@@ -5461,6 +5547,11 @@ static bool sweep(bool break_on_operation)
   }
 #endif
 #ifdef __BEEP__
+#ifdef __EXT_TRIGGER__
+  if (setting.trigger == T_EXTERNAL)
+    set_audio_mode(A_INPUT);                  // the audio jack is the trigger input: no beep, no listen
+  else
+#endif
   if (setting.trigger_beep) {
     set_audio_mode(A_PWM);
     pwm_stop();
@@ -5473,7 +5564,11 @@ static bool sweep(bool break_on_operation)
 
   sweep_again:                                // stay in sweep loop when output mode and modulation on.
 
-  if (setting.trigger_grid) {               // for start of sweep in time grid // return (systime_t)STM32_ST_TIM->CNT; does CH_CFG_ST_FREQUENCY ticks per second
+  if (setting.trigger_grid                  // for start of sweep in time grid // return (systime_t)STM32_ST_TIM->CNT; does CH_CFG_ST_FREQUENCY ticks per second
+#ifdef __EXT_TRIGGER__
+      && setting.trigger != T_EXTERNAL      // EXTERNAL: the INTERVAL is the time between the pulses of two points
+#endif
+     ) {
     while ((chVTGetSystemTimeX() % (setting.trigger_grid+2)) == 0);
     while ((chVTGetSystemTimeX() % (setting.trigger_grid+2)) != 0);
   }
@@ -5520,6 +5615,12 @@ static bool sweep(bool break_on_operation)
 #endif
 
       RSSI = PURE_TO_float(rssi);
+#ifdef __EXT_TRIGGER__
+    if (ext_trigger_abort) {                // wrong pulses, or an error to show: drop this sweep
+      ext_trigger_abort = false;
+      goto abort;
+    }
+#endif
     // if break back to top level to handle ui operation
     if (refreshing)
       scandirty = false;
@@ -5570,7 +5671,8 @@ static bool sweep(bool break_on_operation)
 
     // Delay between points if needed, (all delays can apply in SI4432 fill)
     if (setting.measure_sweep_time_us == 0){                                    // If not already in buffer
-      if (setting.additional_step_delay_us && (MODE_INPUT(setting.mode) || setting.modulation == MO_NONE)) {     // No delay when modulation is active
+      if (setting.additional_step_delay_us && (MODE_INPUT(setting.mode) || setting.modulation == MO_NONE)     // No delay when modulation is active
+          && !EXT_PER_POINT()) {                                                                               // nor when the pulses pace the points
         if (setting.additional_step_delay_us < 30*ONE_MS_TIME)                                                   // Maximum delay time using my_microsecond_delay
           my_microsecond_delay(setting.additional_step_delay_us);
         else {
@@ -5939,13 +6041,19 @@ static volatile int dummy;
 
 
   // ---------------------- end of postprocessing -----------------------------
+#ifdef __EXT_TRIGGER__
+  if (ext_trigger_error) {                  // a complete sweep: the external trigger works again
+    ext_trigger_error = EXT_OK;
+    redraw_request |= REDRAW_CAL_STATUS;
+  }
+#endif
 
   if (MODE_OUTPUT(setting.mode) && setting.modulation != MO_NONE) { // if in output mode with modulation
     if (!in_selftest)
       goto sweep_again;                                             // Keep repeating sweep loop till user aborts by input
   }
   // --------------- check if maximum is above trigger level -----------------
-  if (setting.trigger != T_AUTO && setting.frequency_step > 0) {    // Trigger active
+  if (IS_LEVEL_TRIGGER(setting.trigger) && setting.frequency_step > 0) {    // Trigger active
 //    if (measured[peakTrace][peakIndex] < setting.trigger_level) {
     if (!triggered) {
       goto again;                                                   // not yet, sweep again

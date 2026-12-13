@@ -780,6 +780,12 @@ VNA_SHELL_FUNCTION(cmd_actual_freq)
 
 VNA_SHELL_FUNCTION(cmd_freq_correction)
 {
+#ifdef __PULSE_CAL__
+  if (argc >= 1 && get_str_index(argv[0], "pulse") == 0) {   // freq_corr pulse {period} [seconds]: measure only
+    pulse_cal_console(argc, argv);
+    return;
+  }
+#endif
   if (argc != 1 || argv[0][0] == '?') {
     shell_printf("%d ppb\r\n", (int)(((int64_t)config.setting_frequency_30mhz - (int64_t)3000000000ULL)/3));
     return;
@@ -802,6 +808,9 @@ VNA_SHELL_FUNCTION(cmd_line)
       float l = my_atof(argv[0]);
       setting.draw_line = true;
       set_trigger_level(to_dBm(l));
+#ifdef __EXT_TRIGGER__
+      if (setting.trigger != T_EXTERNAL)  // the line does not conflict with the external trigger
+#endif
       set_trigger(T_AUTO);
       redraw_request |= REDRAW_AREA;
     }
@@ -837,15 +846,23 @@ VNA_SHELL_FUNCTION(cmd_trigger)
     goto usage;
   if (( '0' <= argv[0][0] && argv[0][0] <= '9') || argv[0][0] == '-') {
     float t = my_atof(argv[0]);
-    if (setting.trigger == T_AUTO )
+    if (!IS_LEVEL_TRIGGER(setting.trigger))
       set_trigger(T_NORMAL);
     set_trigger_level(to_dBm(t));
     goto update;
   }
+#ifdef __EXT_TRIGGER__
+  static const char cmd_trigger_list[] = "auto|normal|single|external";
+#else
   static const char cmd_trigger_list[] = "auto|normal|single";
+#endif
   if (argc == 1) {
     int type = get_str_index(argv[0], cmd_trigger_list);
     if (type >= 0) {
+#ifdef __EXT_TRIGGER__
+      if (type == 3)                      // the list index of external is T_DONE in the enum
+        type = T_EXTERNAL;
+#endif
       set_trigger(type);
       goto update;
     }

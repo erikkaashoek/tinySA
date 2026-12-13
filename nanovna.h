@@ -119,6 +119,8 @@
 #define __VBW__
 #define __SWEEP_RESTART__
 #define __BURST__                 // Burst modulation: TIM8 on PB9 keys the OOK of the Si4468 (GPIO1, normally CTS)
+#define __EXT_TRIGGER__           // Trigger EXTERNAL: a rising edge on the audio jack (PA4, EXTI4) starts each sweep
+#define __PULSE_CAL__             // PULSE CAL: the TCXO against pulses of a known period on the audio jack (pulse_cal.c)
 #define __UI_OFF__                // ui off: no LCD drawing while a PC is in control, a touch gives the UI back
 // #define DIRECT_CORRECTION        // Not enough space for config in one flash page.
 #define DB_PER_DEGREE_BELOW               0.056
@@ -396,6 +398,17 @@ enum {
 //#define SWEEP_FACTORY    0x20
 #endif
 #define SWEEP_CALIBRATE_HARMONIC 0x40
+#ifdef __PULSE_CAL__
+#define SWEEP_PULSE_CAL 0x20
+extern int64_t pulse_cal_c0;
+extern char pulse_cal_text[];
+int64_t pulse_cal_cycles(const char *s);
+void pulse_cal_console(int argc, char *argv[]);
+void pulse_cal_run(void);
+void pulse_cal_apply(void);
+void pulse_cal_end(const char *error);
+bool pulse_cal_hold(void);
+#endif
 
 extern uint8_t sweep_mode;
 extern uint8_t completed;
@@ -405,7 +418,7 @@ extern const char * const info_about[];
 void toggle_extra_lna(void);
 void set_extra_lna(int t);
 
-enum { A_DAC, A_PWM };
+enum { A_DAC, A_PWM, A_INPUT };
 void set_audio_mode(uint16_t new_mode);
 void pwm_start(int f);
 void pwm_stop(void);
@@ -1993,7 +2006,25 @@ enum {
 
 enum {
   T_AUTO, T_NORMAL, T_SINGLE, T_DONE, T_UP, T_DOWN, T_MODE, T_PRE, T_POST, T_MID, T_BEEP, T_AUTO_SAVE,
+  T_EXTERNAL,     // appended: presets store these values
 };
+// NORMAL, SINGLE or DONE: the trigger compares a level (AUTO and EXTERNAL do not)
+#ifdef __EXT_TRIGGER__
+#define IS_LEVEL_TRIGGER(t) ((uint8_t)((t) - T_NORMAL) <= T_DONE - T_NORMAL)
+// EXTERNAL with an INTERVAL: one pulse per point, a gap of at least 2 intervals before the first point
+#define EXT_PER_POINT()     (setting.trigger == T_EXTERNAL && setting.trigger_grid)
+// Set by the EXTI4 interrupt on a rising edge of the audio jack: time in CPU cycles (DWT) and the time since the previous edge
+extern volatile uint8_t ext_trigger_seen;
+extern volatile uint32_t ext_trigger_time, ext_trigger_gap;
+extern uint32_t ext_point_cycles;           // the time the last sweep needed per point, in CPU cycles (slowest point)
+extern volatile uint32_t ext_trigger_count; // rising edges, to find lost pulses
+// What keeps trigger EXTERNAL from sweeping, in the status panel until a sweep completes
+enum { EXT_OK, EXT_NO_PULSE, EXT_NO_PAUSE, EXT_SHORT_TRAIN, EXT_SLOW_PULSE, EXT_FAST_PULSE };
+extern uint8_t ext_trigger_error;
+#else
+#define IS_LEVEL_TRIGGER(t) ((t) != T_AUTO)
+#define EXT_PER_POINT()     false
+#endif
 
 //!!! Warning can show not correct results on CH_CFG_ST_FREQUENCY not round by 1000 or > 1000000UL
 #define sa_ST2US(n) ((n)*(1000000UL/(CH_CFG_ST_FREQUENCY)))
@@ -2045,6 +2076,9 @@ extern int SI4463_is_in_tx_mode(void);
 extern void SI4463_burst_mode(int on);
 extern void SI4463_burst_start(float period, float on_time, uint16_t count);
 extern void SI4463_burst_stop(void);
+#endif
+#ifdef __PULSE_CAL__
+extern void SI4463_clock_on_gpio1(int on);
 #endif
 extern int16_t SI4463_noise_correction_x10;
 void switch_SI4463_RSSI_correction(bool);

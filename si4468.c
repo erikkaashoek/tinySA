@@ -1606,6 +1606,29 @@ void SI4463_burst_mode(int on)
   }
 }
 
+#ifdef __PULSE_CAL__
+// PULSE CAL (pulse_cal.c): GPIO1 (CTS, PB9) outputs the crystal clock / 30 = 1 MHz, CTS is polled over SPI
+// meanwhile, as in burst. Off: GPIO1 is CTS again and the divider is that of the CAL output.
+void SI4463_clock_on_gpio1(int on)
+{
+  if (on) {
+    uint8_t data[5] = { SI446X_CMD_SET_PROPERTY, SI446X_PROP_GROUP_GLOBAL, 0x01, 0x01, 0x40 | (6<<3) };  // DIVIDED_CLK_EN, /30
+    SI4463_do_api(data, sizeof(data), NULL, 0);
+    gpio_state[1] = SI446X_GPIO_MODE_DIV_CLK;
+    SI4463_refresh_gpio();
+    SI4463_burst = true;                         // from here CTS is polled over SPI
+    SI4463_wait_CTS();
+  } else {
+    gpio_state[1] = SI446X_GPIO_MODE_CTS;
+    SI4463_refresh_gpio();                       // still polls CTS over SPI
+    SI4463_burst = false;
+    uint8_t data[5] = { SI446X_CMD_SET_PROPERTY, SI446X_PROP_GROUP_GLOBAL, 0x01, 0x01, 0x00 };
+    SI4463_do_api(data, sizeof(data), NULL, 0);
+    set_calibration_freq(setting.refer);         // the divider and GPIO0 of the CAL output
+  }
+}
+#endif
+
 // count 0: continuous, else count bursts. Each period is off first, then on.
 void SI4463_burst_start(float period, float on_time, uint16_t count)
 {

@@ -230,7 +230,11 @@ static THD_FUNCTION(Thread1, arg)
 
   while (1) {
 //  START_PROFILE
-    if (sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE)) {
+    if ((sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE))
+#ifdef __PULSE_CAL__
+        && !pulse_cal_hold()                    // the PULSE CAL result is shown
+#endif
+       ) {
       /* Initialize the reserved byte covered by the checksum too. */
       backup_t b = {0};
       b.data.frequency0 = setting.frequency0;
@@ -323,6 +327,11 @@ static THD_FUNCTION(Thread1, arg)
       // call from lowest level to save stack space
         calibrate_harmonic();
         sweep_mode = SWEEP_ENABLE;
+#endif
+#ifdef __PULSE_CAL__
+      } else if (sweep_mode & SWEEP_PULSE_CAL) {
+        sweep_mode = SWEEP_ENABLE;              // sweeping again when the APPLY menu is left
+        pulse_cal_run();
 #endif
       } else {
 //      if (setting.mode != -1)
@@ -2794,6 +2803,9 @@ VNA_SHELL_FUNCTION(cmd_usart)
 }
 #endif
 #include "sa_cmd.c"
+#ifdef __PULSE_CAL__
+#include "pulse_cal.c"
+#endif
 
 //=============================================================================
 VNA_SHELL_FUNCTION(cmd_help);
@@ -3460,8 +3472,18 @@ void set_audio_mode(uint16_t new_mode)
 {
   if (new_mode == audio_mode)
     return;
-  if (new_mode == A_PWM) {
+#ifdef __EXT_TRIGGER__
+  if (audio_mode == A_INPUT)
+    extChannelDisable(&EXTD1, 4);                     // no trigger interrupts from the audio signal
+#endif
+  if (new_mode != A_DAC) {
     DAC->CR&= ~DAC_CR_EN1; // Disable DAC CH1
+#ifdef __EXT_TRIGGER__
+    if (new_mode == A_INPUT) {                        // trigger input, low when nothing is connected
+      palSetPadMode(GPIOA, 4, PAL_MODE_INPUT_PULLDOWN);
+      extChannelEnable(&EXTD1, 4);                    // a rising edge sets ext_trigger_seen
+    } else
+#endif
     pwm_init();
   } else {
     palSetPadMode(GPIOA, 4, PAL_MODE_INPUT);        // Back to DAC mode
@@ -3618,6 +3640,10 @@ int main(void)
    */
   dac_init();
   adc_init();
+#ifdef __EXT_TRIGGER__
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;   // CPU cycle counter: trigger pulse times, time per sweep point
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+#endif
   PULSE
   DAC->CR|= DAC_CR_EN1 | DAC_CR_EN2; // Use DAC: CH1 and CH2
   DAC->DHR12R1 = 0;                  // Setup DAC: CH1 value

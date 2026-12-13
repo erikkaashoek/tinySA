@@ -1277,7 +1277,7 @@ draw_cell(int m, int n)
 #endif
 
   // Draw trigger and band splitter lines
-  bool draw_trigger = (setting.trigger != T_AUTO
+  bool draw_trigger = (IS_LEVEL_TRIGGER(setting.trigger)
 #ifdef __TRIGGER_TRACE__
        && setting.trigger_trace == 255
 #endif
@@ -1505,7 +1505,7 @@ float pos_to_trigger_value(int y) {
 
 // Search nearest trigger line on screen
 int search_nearest_trigger(int x, int y) {
-  if ((setting.trigger == T_AUTO       // Not in auto mode
+  if ((!IS_LEVEL_TRIGGER(setting.trigger) // Not in auto or external mode
       #ifdef __TRIGGER_TRACE__
        || setting.trigger_trace != 255 // Not in Trigger trace mode
       #endif
