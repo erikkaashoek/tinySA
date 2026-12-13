@@ -407,6 +407,7 @@ void pulse_cal_console(int argc, char *argv[]);
 void pulse_cal_run(void);
 void pulse_cal_apply(void);
 void pulse_cal_end(const char *error);
+bool pulse_cal_hold(void);
 #endif
 
 extern uint8_t sweep_mode;

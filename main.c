@@ -230,7 +230,11 @@ static THD_FUNCTION(Thread1, arg)
 
   while (1) {
 //  START_PROFILE
-    if (sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE)) {
+    if ((sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE))
+#ifdef __PULSE_CAL__
+        && !pulse_cal_hold()                    // the PULSE CAL result is shown
+#endif
+       ) {
       /* Initialize the reserved byte covered by the checksum too. */
       backup_t b = {0};
       b.data.frequency0 = setting.frequency0;
@@ -326,7 +330,7 @@ static THD_FUNCTION(Thread1, arg)
 #endif
 #ifdef __PULSE_CAL__
       } else if (sweep_mode & SWEEP_PULSE_CAL) {
-        sweep_mode = SWEEP_ENABLE;              // sweeping again behind the APPLY menu
+        sweep_mode = SWEEP_ENABLE;              // sweeping again when the APPLY menu is left
         pulse_cal_run();
 #endif
       } else {

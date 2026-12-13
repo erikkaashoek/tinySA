@@ -5448,7 +5448,9 @@ static UI_FUNCTION_CALLBACK(menu_pulse_cal_cb)
   ui_mode_keypad(KM_PULSE_PERIOD);
 }
 
-// End of a measurement: drop the touch or key that stopped it, then the error or the APPLY menu
+static bool pulse_cal_shown;                  // the result text is on the screen, under the APPLY menu
+
+// End of a measurement: drop the touch or key that stopped it, then the error or the APPLY menu over the result
 void pulse_cal_end(const char *error)
 {
   if (operation_requested & OP_TOUCH)
@@ -5458,11 +5460,13 @@ void pulse_cal_end(const char *error)
   operation_requested &= ~(OP_LEVER|OP_TOUCH);  // keep a console request
   chSysUnlock();
   touch_start_watchdog();
-  if (error)
+  if (error) {
     drawMessageBox("PULSE CAL", (char *)error, 2000);
-  else
+    redraw_request |= REDRAW_AREA;
+  } else {
+    pulse_cal_shown = true;                   // no sweep and no redraw of the area until the menu is left
     menu_push_submenu(menu_pulse_cal);
-  redraw_request |= REDRAW_AREA;
+  }
 }
 #endif
 
@@ -7155,6 +7159,21 @@ int current_menu_is_form(void)
 {
   return menu_stack[menu_current_level]->type & MT_FORM;
 }
+
+#ifdef __PULSE_CAL__
+// The sweep loop waits while the PULSE CAL result is shown, so it stays readable. Leaving its APPLY menu in any
+// way (APPLY, BACK, a touch outside the menu) sweeps again after a redraw of the area
+bool pulse_cal_hold(void)
+{
+  if (!pulse_cal_shown)
+    return false;
+  if (ui_mode == UI_MENU && menu_stack[menu_current_level] == menu_pulse_cal)
+    return true;
+  pulse_cal_shown = false;
+  redraw_request |= REDRAW_AREA;
+  return false;
+}
+#endif
 
 static bool menuDisabled(uint8_t type){
   if ((type & MT_LOW) && !MODE_LOW(setting.mode))
