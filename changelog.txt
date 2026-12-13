@@ -1,3 +1,10 @@
+V1.4354 2026-12-13 For all tinySA Ultra models
+- LEVEL > TRIGGER > EXTERNAL: a sweep starts on a positive pulse (2.0 to 3.3 V) on the audio jack, so several tinySA fed from one pulse source sweep together. While EXTERNAL is selected LISTEN and BEEP give no sound
+- With EXTERNAL and an INTERVAL, every point is measured on its own pulse and a pause in the pulses starts the next sweep, so all units measure the same point on the same pulse. Under EXT: the status panel shows the time a point needs, the shortest INTERVAL possible: a shorter INTERVAL is set to 0
+- When the pulses do not fit the settings, the status panel shows why in red: NO PULSE, NO PAUSE, SHORT TRAIN, SLOW PULSE or FAST PULSE
+- CONFIG > MORE > EXPERT CONFIG > PULSE CAL measures the frequency error of the tinySA against pulses of an exactly known period on the audio jack, for example the 1 PPS of a GPS receiver. APPLY stores the result as FREQ CORR
+- Console: "trigger external", and "freq_corr pulse {period} [seconds]" measures the frequency error as PULSE CAL does, without applying it
+
 V1.4347 2026-12-07 For all tinySA models
 - Touching "Calc" in the left panel now opens the CALC menu of trace 1, the trace it shows. It opened the CALC menu of the trace last selected in the TRACE menu, so OFF could leave trace 1 unchanged
 
