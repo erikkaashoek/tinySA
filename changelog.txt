@@ -1,3 +1,7 @@
+V1.4357 2026-12-17 For all tinySA Ultra models
+- FM modulation no longer adds tones to the audio: since V1.4290 a 1 kHz modulation also had tones at 364, 546 and 1454 Hz. Now nothing below 2.7 kHz comes within 44 dB of the 1 kHz tone. Above 2 kHz the modulation is a square wave, with its harmonics above 6 kHz
+- The FM deviation now matches the setting at every modulation frequency. It was up to 4.5 % low below 2 kHz and up to 17 % low above
+
 V1.4354 2026-12-13 For all tinySA Ultra models
 - LEVEL > TRIGGER > EXTERNAL: a sweep starts on a positive pulse (2.0 to 3.3 V) on the audio jack, so several tinySA fed from one pulse source sweep together. While EXTERNAL is selected LISTEN and BEEP give no sound
 - With EXTERNAL and an INTERVAL, every point is measured on its own pulse and a pause in the pulses starts the next sweep, so all units measure the same point on the same pulse. Under EXT: the status panel shows the time a point needs, the shortest INTERVAL possible: a shorter INTERVAL is set to 0
