@@ -3727,7 +3727,8 @@ static int sine347(uint32_t p)
     v += ((sine_wave[i+1] - v) * (int)(p & 255)) >> 8;
   return neg ? -v : v;
 }
-#define MAX_FM_STEP_RATE    12000   // Si4468 offset updates per second for FM, faster makes the output crackle
+#define MAX_FM_STEP_RATE    6000    // Si4468 offset updates per second for FM: closer than about 140 us the Si4468 re-times
+                                    // them and the steps fold into the audio as tones (at 12000: 546 and 1454 Hz for 1 kHz)
 //
 //  Offset is 14.4Hz when below 600MHz and 28.8 when above.
 //
@@ -4017,9 +4018,13 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
         int local_deviation = setting.modulation_deviation_div100;
         if (hn)
           local_deviation /= 7;                   // 15% CTCSS deviation
+        // The staircase's fundamental is sinc(pi/steps) of its sine (a square wave's 4/pi for 2 steps): scale it up to the deviation
+        float x2 = 3.14159265f / modulation_steps;
+        x2 *= x2;
+        float scale = 0.01f / ((1 - x2/6 * (1 - x2/20)) * (modulation_steps == 2 ? 2 : 1));   // sinc by its series, within 0.5 %
         for (int i = 0; i < modulation_steps; i++) {
-          uint32_t p = (2*i+1) * (MAX_MODULATION_STEPS*256/2) / modulation_steps;    // middle of the step: 2 steps give +-deviation
-          int v = local_deviation * sine347(p) / 100;
+          uint32_t p = (2*i+1) * (MAX_MODULATION_STEPS*256/2) / modulation_steps;    // middle of the step: 2 steps make a square wave
+          int v = roundf(local_deviation * sine347(p) * scale);
           if (hn)
             v += setting.modulation_deviation_div100 * sine347(p * hn) / 100;   // approximate 1 kHz tone
           fm_modulation[i] = v;
