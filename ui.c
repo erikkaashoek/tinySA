@@ -1761,6 +1761,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_internals_acb)
   (void)data;
   (void)item;
   if (b){
+    b->submenu = true;
     return;
   }
   if (unlock_internals != 5432) {
@@ -1981,9 +1982,13 @@ UI_FUNCTION_CALLBACK(menu_noise_figure_confirm_cb)
 }
 #endif
 
-static UI_FUNCTION_CALLBACK(menu_input_curve_prepare_cb)
+static UI_FUNCTION_ADV_CALLBACK(menu_input_curve_prepare_acb)
 {
   (void)item;
+  if (b) {
+    b->submenu = true;
+    return;
+  }
 #ifdef TINYSA4
   if (!input_is_calibrated())
     return;
@@ -2116,10 +2121,13 @@ static UI_FUNCTION_CALLBACK(menu_harm_curve_prepare_cb)
 }
 #endif
 
-static UI_FUNCTION_CALLBACK(menu_output_curve_prepare_cb)
+static UI_FUNCTION_ADV_CALLBACK(menu_output_curve_prepare_acb)
 {
   (void)item;
-  (void)data;
+  if (b) {
+    b->submenu = true;
+    return;
+  }
 #ifdef TINYSA4
   if (!output_is_calibrated())
     return;
@@ -2516,7 +2524,6 @@ static UI_FUNCTION_ADV_CALLBACK(menu_scanning_speed_acb)
 #define CONFIG_MENUITEM_TOUCH_TEST  1
 #define CONFIG_MENUITEM_SELFTEST    2
 #define CONFIG_MENUITEM_VERSION     3
-#define CONFIG_MENUITEM_CALIBRATE   4
 #define CONFIG_MENUITEM_NOTEPAD     5
 static UI_FUNCTION_CALLBACK(menu_config_cb)
 {
@@ -2543,13 +2550,6 @@ static UI_FUNCTION_CALLBACK(menu_config_cb)
   case CONFIG_MENUITEM_VERSION:
     show_version();
     break;
-  case CONFIG_MENUITEM_CALIBRATE:
-//#ifdef TINYSA4
-//    menu_push_submenu(max2871?menu_calibrate_max:menu_calibrate);
-//#else
-    menu_push_submenu(menu_calibrate);
-//#endif
-    return;
   }
   ui_mode_normal();
   redraw_frame();
@@ -3482,6 +3482,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_average_acb)
   (void)item;
   if (b){
     b->icon = setting.average[current_trace] == data ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
+    b->submenu = data == AV_TABLE;
     return;
   }
   set_average(current_trace,data);
@@ -3511,12 +3512,17 @@ static UI_FUNCTION_ADV_CALLBACK(menu_trigger_level_acb)
       } else {
         plot_printf(b->text, sizeof(b->text), "LEVEL\n\bTRACE %d", setting.trigger_trace+1);
       }
+      b->submenu = true;
       return;
     }
     b->param_1.i = data+1;
     b->icon = (data == setting.trigger_trace) ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
-    if (data != setting.trigger_trace && data <255 && IS_TRACE_ENABLE(data))
-      b->fg = LCD_DARK_GREY;
+    if (data < 255) {
+      if (data != setting.trigger_trace && IS_TRACE_ENABLE(data))
+        b->fg = LCD_DARK_GREY;            // trace in use: the press does nothing
+      else
+        b->submenu = true;                // opens the limit table of the trace
+    }
     return;
   }
   if (data == 254) {
@@ -3626,14 +3632,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_traces_acb)
     else if (data == 2)               // freeze
       b->icon = setting.stored[current_trace] ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
     else if (data == 5) {
-      if (setting.subtract[current_trace]) {
-        b->icon = BUTTON_ICON_CHECK;
-        plot_printf(b->text, sizeof(b->text), "SUBTRACT\nTRACE %d", setting.subtract[current_trace]);
-      } else {
-        b->icon = BUTTON_ICON_NOCHECK;
-        plot_printf(b->text, sizeof(b->text), "SUBTRACT\nOFF");
-      }
-      // b->icon = setting.subtract[current_trace] ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;  // icon not needed
+      int s = setting.subtract[current_trace];
+      b->icon = s ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
+      plot_printf(b->text, sizeof(b->text), s ? "SUBTRACT\n\bTRACE %d" : "SUBTRACT\n\bOFF", s);
     } else if (data == 4) {
       if (current_trace == TRACES_MAX-1)
         b->fg = LCD_DARK_GREY;
@@ -3641,9 +3642,10 @@ static UI_FUNCTION_ADV_CALLBACK(menu_traces_acb)
         b->icon = setting.normalized[current_trace] ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
     } else if (data == 3) {
       b->icon = setting.average[current_trace] != AV_OFF ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
-      plot_printf(b->text, sizeof(b->text), "CALC\n%s", averageText[setting.average[current_trace]]);
+      plot_printf(b->text, sizeof(b->text), "CALC\n\b%s", averageText[setting.average[current_trace]]);
       // b->icon = setting.average[current_trace] ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK; // icon not needed
     }
+    b->submenu = (((1<<0)|(1<<3)|(1<<5)) >> data) & 1;   // select trace, calc and subtract open a submenu
     return;
   }
   switch(data) {
@@ -3764,6 +3766,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_limit_select_acb)
     if (count == 0) setting.limits[current_trace][0].enabled = true;
     b->icon = (setting.limits[current_trace][data].enabled?BUTTON_ICON_CHECK:BUTTON_ICON_NOCHECK) ;
     plot_printf(b->text, sizeof(b->text), "%.6FHz\n%.2F%s", (float)setting.limits[current_trace][data].frequency, value(setting.limits[current_trace][data].level),unit_string[setting.unit]);
+    b->submenu = true;
     return;
   }
   active_limit = data;
@@ -3790,6 +3793,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_select_acb)
     else
       plot_printf(b->text, sizeof(b->text), "%.6FHz\n%.6FHz", (float)setting.bands[data].start, (float)setting.bands[data].end);
     reset_band();
+    b->submenu = true;
     return;
   }
   active_band = data;
@@ -3807,6 +3811,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_multi_band_acb)
   (void)data;
   if(b){
     b->icon = (setting.multi_band?BUTTON_ICON_CHECK:BUTTON_ICON_NOCHECK) ;
+    b->submenu = !setting.multi_band;           // switching on opens the band list
     return;
   }
   dirty = true;
@@ -3864,9 +3869,11 @@ static UI_FUNCTION_ADV_CALLBACK(menu_marker_modify_acb)
     switch(data) {
     case 0:
       uistat.text[0] = active_marker+'1';
+      b->submenu = true;
       break;
     case M_DELTA:
       uistat.text[0] = markers[active_marker].ref+'1';
+      b->submenu = !(markers[active_marker].mtype & M_DELTA);   // setting delta opens the reference list
       /* fall through */
     case M_NOISE:
     case M_TRACKING:
@@ -3878,6 +3885,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_marker_modify_acb)
     case M_STORED:
       uistat.text[0] = markers[active_marker].trace+'1';
       b->bg = LCD_TRACE_1_COLOR+markers[active_marker].trace;
+      b->submenu = true;
       break;
     }
     b->param_1.text = uistat.text;
@@ -5035,8 +5043,8 @@ const menuitem_t menu_marker_search[] = {
 };
 
 const menuitem_t menu_marker_modify[] = {
-  { MT_ADV_CALLBACK, 0,            "MARKER %s",      menu_marker_modify_acb},
-  { MT_ADV_CALLBACK, M_DELTA,       "DELTA %s",    menu_marker_modify_acb},
+  { MT_ADV_CALLBACK, 0,            "MARKER \b%s",    menu_marker_modify_acb},
+  { MT_ADV_CALLBACK, M_DELTA,       "DELTA \b%s",  menu_marker_modify_acb},
   { MT_ADV_CALLBACK, M_NOISE,       "NOISE",    menu_marker_modify_acb},
   { MT_ADV_CALLBACK, M_TRACKING,    "TRACKING", menu_marker_modify_acb},
   { MT_ADV_CALLBACK, M_STORED,      "TRACE %s",   menu_marker_modify_acb},
@@ -5284,24 +5292,24 @@ static const menuitem_t menu_curve_confirm[] = {
 
 static const menuitem_t menu_actual_in_power[] =
 {
- { MT_CALLBACK,     CORRECTION_LOW_IN,      "IN\nCURVE",            menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LNA,         "IN LNA\nCURVE",        menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LOW_ULTRA,   "IN ULTRA\nCURVE",      menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LNA_ULTRA,   "IN ULTRA\nLNA CURVE",  menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_DIRECT,      "IN DIRECT\nCURVE",     menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LNA_DIRECT,  "IN DIRECT\nLNA CURVE", menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_HARM,        "IN HARM\nCURVE",       menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LNA_HARM,    "IN HARM\nLNA CURVE",   menu_input_curve_prepare_cb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_IN,      "IN\nCURVE",            menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LNA,         "IN LNA\nCURVE",        menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_ULTRA,   "IN ULTRA\nCURVE",      menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LNA_ULTRA,   "IN ULTRA\nLNA CURVE",  menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_DIRECT,      "IN DIRECT\nCURVE",     menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LNA_DIRECT,  "IN DIRECT\nLNA CURVE", menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_HARM,        "IN HARM\nCURVE",       menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LNA_HARM,    "IN HARM\nLNA CURVE",   menu_input_curve_prepare_acb},
  { MT_NONE,     0, NULL, menu_back} // next-> menu_back
 };
 
 
 static const menuitem_t menu_actual_out_power[] =
 {
- { MT_CALLBACK,     CORRECTION_LOW_OUT,         "OUT\nCURVE",       menu_output_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LOW_OUT_DIRECT,  "OUT DIR\nCURVE",   menu_output_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LOW_OUT_ADF,     "OUT ADF\nCURVE",   menu_output_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LOW_OUT_MIXER,   "OUT MIXER\nCURVE", menu_output_curve_prepare_cb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_OUT,         "OUT\nCURVE",       menu_output_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_OUT_DIRECT,  "OUT DIR\nCURVE",   menu_output_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_OUT_ADF,     "OUT ADF\nCURVE",   menu_output_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_OUT_MIXER,   "OUT MIXER\nCURVE", menu_output_curve_prepare_acb},
  { MT_NONE,     0, NULL, menu_back} // next-> menu_back
 };
 #endif
@@ -5322,10 +5330,10 @@ static const menuitem_t menu_actual_power[] =
  { MT_SUBMENU,      0,                  "OUTPUT\nCURVES", menu_actual_out_power},
 
 #else
- { MT_CALLBACK,     CORRECTION_LOW_IN,  "IN LOW\nCURVE",    menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_HIGH_IN, "IN HIGH\nCURVE",   menu_input_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_LOW_OUT, "OUT LOW\nCURVE",   menu_output_curve_prepare_cb},
- { MT_CALLBACK,     CORRECTION_HIGH_OUT,"OUT HIGH\nCURVE", menu_output_curve_prepare_cb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_IN,  "IN LOW\nCURVE",    menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_HIGH_IN, "IN HIGH\nCURVE",   menu_input_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_LOW_OUT, "OUT LOW\nCURVE",   menu_output_curve_prepare_acb},
+ { MT_ADV_CALLBACK, CORRECTION_HIGH_OUT,"OUT HIGH\nCURVE", menu_output_curve_prepare_acb},
 #endif
 #endif
   { MT_NONE,     0, NULL, menu_back} // next-> menu_back
@@ -5678,11 +5686,7 @@ static const menuitem_t menu_config[] = {
   { MT_SUBMENU,  0,                        "TOUCH",     menu_touch},
   { MT_CALLBACK, CONFIG_MENUITEM_SELFTEST, "SELF TEST", menu_config_cb},
 #ifdef __CALIBRATE__
-#ifdef TINYSA4
-  { MT_CALLBACK, CONFIG_MENUITEM_CALIBRATE, "LEVEL CAL", menu_config_cb},
-#else
   { MT_SUBMENU,  0,                        "LEVEL CAL", menu_calibrate},
-#endif
 #endif
   { MT_CALLBACK, CONFIG_MENUITEM_VERSION,  "VERSION",   menu_config_cb},
 #ifdef __SPUR__
@@ -7649,6 +7653,7 @@ draw_menu_buttons(const menuitem_t *menu, uint32_t mask)
     if ((mask&(1<<i)) == 0)
       continue;
     button.icon = BUTTON_ICON_NONE;
+    button.submenu = MT_MASK(m->type) == MT_SUBMENU;
     // Border width
     button.border = MENU_BUTTON_BORDER;
 
@@ -7762,7 +7767,7 @@ draw_menu_buttons(const menuitem_t *menu, uint32_t mask)
 #else
       ili9341_drawstring(text, text_offs, y+(button_height-linesFONT_GET_HEIGHT)/2);
 #endif
-      if (MT_MASK(m->type) == MT_SUBMENU) {   // Opens a submenu: small arrow in the top right corner
+      if (button.submenu) {   // Opens a submenu: small arrow in the top right corner
         ili9341_set_background(LCD_MENU_TEXT_COLOR);
         for (int r = -2; r <= 2; r++)
           ili9341_fill(LCD_WIDTH - 6, y + 4 + r, 3 - (r < 0 ? -r : r), 1);
