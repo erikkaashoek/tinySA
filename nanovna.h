@@ -1746,6 +1746,7 @@ typedef struct ui_button {
   uint16_t bg;
   uint8_t  border;
   int8_t   icon;
+  uint8_t  submenu;     // a press opens a submenu: arrow in the top right corner (an MT_ADV_CALLBACK sets it)
   union {
     int32_t  i;
     uint32_t u;
