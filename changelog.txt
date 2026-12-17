@@ -1,6 +1,8 @@
-V1.4357 2026-12-17 For all tinySA Ultra models
-- FM modulation no longer adds tones to the audio: since V1.4290 a 1 kHz modulation also had tones at 364, 546 and 1454 Hz. Now nothing below 2.7 kHz comes within 44 dB of the 1 kHz tone. Above 2 kHz the modulation is a square wave, with its harmonics above 6 kHz
-- The FM deviation now matches the setting at every modulation frequency. It was up to 4.5 % low below 2 kHz and up to 17 % low above
+V1.4360 2026-12-17 For all tinySA models
+- Every menu button that opens another menu now shows the small arrow in its top right corner, also MULTI BAND, CALC, SUBTRACT, the limit and band lists and the marker and trace choices
+- The value on the CALC and SUBTRACT buttons and the number on the MARKER and DELTA buttons are shown in blue
+- FM modulation no longer adds tones to the audio: since V1.4290 a 1 kHz modulation also had tones at 364, 546 and 1454 Hz. Now nothing below 2.7 kHz comes within 44 dB of the 1 kHz tone. Above 2 kHz the modulation is a square wave, with its harmonics above 6 kHz (Ultra only)
+- The FM deviation now matches the setting at every modulation frequency. It was up to 4.5 % low below 2 kHz and up to 17 % low above (Ultra only)
 
 V1.4354 2026-12-13 For all tinySA Ultra models
 - LEVEL > TRIGGER > EXTERNAL: a sweep starts on a positive pulse (2.0 to 3.3 V) on the audio jack, so several tinySA fed from one pulse source sweep together. While EXTERNAL is selected LISTEN and BEEP give no sound
