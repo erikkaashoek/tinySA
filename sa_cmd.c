@@ -744,6 +744,43 @@ usage:
   usage_printf("direct {%s} {freq(Hz)}\r\n", direct_cmd);
 }
 
+#ifdef TINYSA4
+// Si4468 image correction: "ircal" shows the stored and the active values, "ircal {amp} {phase}" sets them (-31..31),
+// "ircal cal" finds them with the CAL signal as LEVEL CAL does (CAL output to RF input, the input settings are
+// reset), "ircal off" forgets them (the chip's own values return at the next start). Changes are saved, as "if1" does.
+VNA_SHELL_FUNCTION(cmd_ircal)
+{
+  if (argc == 1 && get_str_index(argv[0], "cal") == 0) {
+    int r = ircal_search();
+    if (r == 0)
+      shell_printf("no CAL signal or no improvement\r\n");
+    else {
+      shell_printf("image %d dBc\r\n", r);
+      config_save();
+    }
+  } else if (argc == 1 && get_str_index(argv[0], "off") == 0) {
+    config.ircal_amp = config.ircal_ph = 0;
+    config_save();
+  } else if (argc == 2) {
+    int a = my_atoi(argv[0]), p = my_atoi(argv[1]);
+    if (a < -31 || a > 31 || p < -31 || p > 31)
+      goto usage;
+    config.ircal_amp = IRCAL_VALID | IRCAL_BYTE(a);
+    config.ircal_ph  = IRCAL_VALID | IRCAL_BYTE(p);
+    SI4463_apply_ircal();
+    config_save();
+  } else if (argc != 0) {
+usage:
+    usage_printf("ircal [{amp} {phase}|cal|off]\r\n");
+    return;
+  }
+  uint8_t a, p;
+  SI4463_get_ircal(&a, &p);
+  shell_printf("stored %s%d %d, active %d %d\r\n", (config.ircal_amp & IRCAL_VALID) ? "" : "none ",
+               IRCAL_VALUE(config.ircal_amp), IRCAL_VALUE(config.ircal_ph), IRCAL_VALUE(a), IRCAL_VALUE(p));
+}
+#endif
+
 VNA_SHELL_FUNCTION(cmd_if1)
 {
   if (argc != 1 || argv[0][0] == '?') {

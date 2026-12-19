@@ -2576,6 +2576,39 @@ static const uint8_t if_freq_low[6] =  { 0xc0, 0x60, 0x80, 0x40, 0, 0x80};
   SI4463_do_api(data3, sizeof(data3), NULL, 0);
 }
 
+// IF peak detector thresholds (MODEM_IFPKD_THRESHOLDS 0x2021, high nibble: where the AGC starts to reduce the PGA
+// gain). The WDS configs write 0xB5; with 0x85 a strong signal inside the IF filter no longer drives the Si4468 into
+// the state where it makes distortion lines 312..937 kHz below the signal (-47 -> -63 dBc), without loss of
+// sensitivity or level change (bench 2026-12-18). 0x55 cost 11 dB of sensitivity next to a strong signal.
+static void SI4463_set_ifpkd(void)
+{
+  static const uint8_t data[] = { 0x11, 0x20, 0x01, 0x21, 0x85 };
+  SI4463_do_api((void *)data, sizeof(data), NULL, 0);
+}
+
+// Image rejection of the Si4468: IRCAL_MANUAL (0x1A) sets the I/Q amplitude and phase correction (sign + magnitude,
+// bit 7 would only read). With the chip's own values the image 937.5 kHz below a signal is about 38 dB down, with
+// the values LEVEL CAL finds 55..65 dB (bench 2026-12-18). The command's automatic sibling IRCAL makes it worse.
+void SI4463_set_ircal(uint8_t amp, uint8_t ph)
+{
+  uint8_t data[3] = { 0x1A, (uint8_t)(amp & 0x3f), (uint8_t)(ph & 0x3f) };
+  SI4463_do_api(data, sizeof(data), NULL, 0);
+}
+
+void SI4463_get_ircal(uint8_t *amp, uint8_t *ph)
+{
+  uint8_t data[3] = { 0x1A, 0x80, 0x80 };           // skip both: only the reply with the values in use
+  SI4463_do_api(data, sizeof(data), data, 2);
+  *amp = data[0] & 0x3f;
+  *ph = data[1] & 0x3f;
+}
+
+void SI4463_apply_ircal(void)
+{
+  if ((config.ircal_amp & IRCAL_VALID) && (config.ircal_ph & IRCAL_VALID))
+    SI4463_set_ircal(config.ircal_amp, config.ircal_ph);
+}
+
 void SI4463_set_modem_DSM(void) {
 // Set properties:           MODEM_DSM_CTRL
 // Number of properties:     1
@@ -2602,6 +2635,7 @@ uint16_t force_rbw(int f)
     SI4463_do_api((void *)&config[i+1], config[i], NULL, 0);
     i += config[i]+1;
   }
+  SI4463_set_ifpkd();                                   // the RBW config wrote the WDS value
   if (prev_band != 0) SI4463_set_IF(prev_band);         // restore IF frequency if not in band zero
   if (setting.frequency_step < 100) SI4463_set_modem_DSM();   // Set small frequency steps if needed
   SI4463_clear_int_status();
@@ -2803,10 +2837,12 @@ void SI4463_init_rx(void)
     i += SI4468_config[i];
   }
   clear_frequency_cache();
+  SI4463_set_ifpkd();
   if (SI4463_start_rx(SI4463_channel)) {
     ili9341_drawstring("SI4468 Start fail", 0,10);
     goto reset;
   }
+  SI4463_apply_ircal();                 // the reset restored the chip's own image rejection values
   // Si446x_getInfo(&SI4463_info);
   prev_band = -1; // 433MHz
 }
