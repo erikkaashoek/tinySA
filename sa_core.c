@@ -8527,9 +8527,10 @@ int ircal_search(void)
       }
     }
   }
-  if (best >= start) {                                      // keep what was there
-    SI4463_set_ircal(a0, p0);
-    goto done;
+  if (best >= start) {                                      // the values in use are as good: store those
+    best = start;
+    a = IRCAL_VALUE(a0);
+    p = IRCAL_VALUE(p0);
   }
   config.ircal_amp = IRCAL_VALID | IRCAL_BYTE(a);
   config.ircal_ph  = IRCAL_VALID | IRCAL_BYTE(p);

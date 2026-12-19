@@ -753,7 +753,7 @@ VNA_SHELL_FUNCTION(cmd_ircal)
   if (argc == 1 && get_str_index(argv[0], "cal") == 0) {
     int r = ircal_search();
     if (r == 0)
-      shell_printf("no CAL signal or no improvement\r\n");
+      shell_printf("no CAL signal\r\n");
     else {
       shell_printf("image %d dBc\r\n", r);
       config_save();
