@@ -225,6 +225,14 @@ static THD_FUNCTION(Thread1, arg)
 #ifdef __SD_CARD_LOAD__
   sd_card_load_config("autoload.ini");
 #endif
+#ifdef TINYSA4
+  // The stored level calibration lacks a part: never done, or done before the IF filter curve (V1.4339) or the image
+  // calibration (V1.4363). A LEVEL CAL that fails is not saved, so the stored one is always a complete run.
+  if (!config.input_is_calibrated || !bpf_curve_valid() || !(config.ircal_amp & IRCAL_VALID)) {
+    drawMessageBox("The device requires calibration", "for best performance", 5000);
+    redraw_request |= REDRAW_AREA;
+  }
+#endif
 
 //#ifndef TINYSA4
 //  ui_process();
