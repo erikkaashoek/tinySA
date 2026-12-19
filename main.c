@@ -138,6 +138,8 @@ freq_t ULTRA_MAX_FREQ;           // Start of harmonic mode
 freq_t MAX_LO_FREQ;
 freq_t MAX_ABOVE_IF_FREQ;           // Range to use for below IF
 freq_t MIN_BELOW_IF_FREQ;          // Range to use for below IF
+freq_t MAX_ABOVE_IF_FREQ_CAL;       // The earlier boundaries: level structure, LEVEL CAL, generator
+freq_t MIN_BELOW_IF_FREQ_CAL;
 freq_t ULTRA_THRESHOLD;
 freq_t NORMAL_MAX_FREQ;
 int max2871;
@@ -2899,6 +2901,7 @@ static const VNAShellCommand commands[] =
     { "if", cmd_if,    CMD_RUN_IN_LOAD },
 #ifdef TINYSA4
     { "if1", cmd_if1,    CMD_RUN_IN_LOAD },
+    { "ircal", cmd_ircal,    CMD_WAIT_MUTEX },
     { "lna2", cmd_lna2,    CMD_RUN_IN_LOAD },
     { "agc", cmd_agc,    CMD_RUN_IN_LOAD },
 #endif
@@ -3541,16 +3544,27 @@ static void dac_init(void){
 
 #ifdef TINYSA4
 void set_freq_boundaries(void) {
-  if (max2871) {    // must all be harmonics of 30MHz
+  // Input: the spur removal flips the LO side between MIN_BELOW_IF_FREQ and MAX_ABOVE_IF_FREQ (a mirror then moves by
+  // 4 IF), elsewhere it shifts the IF. Below 1830 MHz the LO below (< 760 MHz) loses mixer gain (ZS407 -5.5 dB at
+  // 1500 MHz); an ADF4351 flips worse than the shift below 2430 MHz (ZS405: -32 dBc left at 2045 and 2300 MHz). The
+  // LO above loses 1.4 dB from 5.6 GHz and more above 5.9 GHz (MAX2871: 3 dB at 6.0 GHz), or 2 dB above 4.2 GHz
+  // (ADF4351). Bench 2026-12-18.
+  // The level structure keeps the earlier boundaries (_CAL): the level jumps there (shift3, shift4) hold for all higher
+  // frequencies, LEVEL CAL measures them with the earlier split (odd harmonics of 30 MHz of the CAL output), and the
+  // generator uses them. The flip ranges added since read within 0.8 dB of the earlier split.
+  MIN_BELOW_IF_FREQ_CAL = 2430000000ULL + config.overclock;
+  if (max2871) {
     MAX_LO_FREQ         = 6300000000ULL + config.overclock;
-    MAX_ABOVE_IF_FREQ   = 4470000000ULL + config.overclock;         // Range to use for below IF
-    MIN_BELOW_IF_FREQ   = 2430000000ULL + config.overclock;         // Range to use for below IF
+    MAX_ABOVE_IF_FREQ   = 4770000000ULL + config.overclock;
+    MAX_ABOVE_IF_FREQ_CAL = 4470000000ULL + config.overclock;
+    MIN_BELOW_IF_FREQ   = 1830000000ULL + config.overclock;
   } else {
     MAX_LO_FREQ         = 4350000000ULL + config.overclock;
-    MAX_ABOVE_IF_FREQ   = 3030000000ULL + config.overclock;           // Range to use for below IF
-    MIN_BELOW_IF_FREQ   = 2430000000ULL + config.overclock;           // Range to use for below IF
+    MAX_ABOVE_IF_FREQ   = (hw_if ? 3150000000ULL : 3210000000ULL) + config.overclock;  // LO above <= ~4.2 GHz: 1070 / 978 MHz IF
+    MAX_ABOVE_IF_FREQ_CAL = 3030000000ULL + config.overclock;
+    MIN_BELOW_IF_FREQ   = 2430000000ULL + config.overclock;
   }
-  set_jump_freq( MAX_ABOVE_IF_FREQ, MIN_BELOW_IF_FREQ, (config.harmonic_start?config.harmonic_start:ULTRA_MAX_FREQ)); // Harmonic must be last
+  set_jump_freq( MAX_ABOVE_IF_FREQ_CAL, MIN_BELOW_IF_FREQ_CAL, (config.harmonic_start?config.harmonic_start:ULTRA_MAX_FREQ)); // Harmonic must be last
 }
 #endif
 
@@ -3731,6 +3745,7 @@ int main(void)
   }
 #ifdef TINYSA4
   set_freq_boundaries();        // In case harmonic_start was set
+  SI4463_apply_ircal();         // the Si4468 was set up before the config was read
 #endif
   config.cor_am = 0;        // Should be removed from config
   config.cor_nfm = 0;

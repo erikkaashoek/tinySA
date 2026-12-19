@@ -273,6 +273,8 @@ extern const char * const trc_channel_name[];
  extern freq_t MAX_LO_FREQ;
  extern freq_t MAX_ABOVE_IF_FREQ;           // Range to use for below IF
  extern freq_t MIN_BELOW_IF_FREQ;          // Range to use for below IF
+ extern freq_t MAX_ABOVE_IF_FREQ_CAL;       // The earlier boundaries: level structure, LEVEL CAL, generator
+ extern freq_t MIN_BELOW_IF_FREQ_CAL;
  extern freq_t ULTRA_THRESHOLD;
  extern freq_t NORMAL_MAX_FREQ;
  extern int max2871;
@@ -939,8 +941,8 @@ typedef struct config {
   int8_t    cor_wfm;
   int8_t    cor_nfm;
 #ifdef TINYSA4
-  int8_t    cor_nfm2;
-  int8_t    cor_nfm3;
+  uint8_t   ircal_amp;                      // Si4468 image rejection found by LEVEL CAL: IRCAL_MANUAL amplitude and phase
+  uint8_t   ircal_ph;                       // (bits 5..0: sign + magnitude), bit 6 = valid; were the unused cor_nfm2/3
 #endif
   uint8_t  _brightness;
 #ifndef __NEW_SWITCHES__
@@ -2058,6 +2060,13 @@ extern void ADF4351_recalculate_PFDRFout(void);
 extern int SI4463_R;
 extern int64_t ADF4350_modulo;
 extern void SI446x_set_AGC_LNA(uint8_t v);
+#define IRCAL_VALID     0x40                // config.ircal_amp/ph hold a calibrated value
+#define IRCAL_BYTE(v)   ((uint8_t)((v) < 0 ? 0x20 | -(v) : (v)))   // -31..31 to the IRCAL_MANUAL sign + magnitude
+#define IRCAL_VALUE(b)  ((b) & 0x20 ? -(int)((b) & 0x1f) : (int)((b) & 0x1f))
+extern void SI4463_set_ircal(uint8_t amp, uint8_t ph);
+extern void SI4463_get_ircal(uint8_t *amp, uint8_t *ph);
+extern int ircal_search(void);
+extern void SI4463_apply_ircal(void);
 extern void SI4463_init_rx(void);
 extern void SI4463_init_tx(void);
 extern void SI4463_start_tx(uint8_t CHANNEL);

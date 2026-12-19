@@ -121,6 +121,29 @@ static pureRSSI_t bpf_curve_level(freq_t f)
   int32_t v = config.bpf_curve[BPF_CURVE_BYTE(k)] * (BPF_CURVE_STEP - x) + config.bpf_curve[BPF_CURVE_BYTE(k + 1)] * x;   // 0.1 dB x BPF_CURVE_STEP
   return v * 32 / 10 / BPF_CURVE_STEP;
 }
+
+// Nominal receive IF below IF1 on a unit with a calibrated filter curve. The Si4468 receives the image of a signal
+// 937.5 kHz below it, and a carrier 625 kHz above the measured point makes distortion in the Si4468: 600 kHz down
+// puts both on the lower filter skirt, about 20 dB more rejection (bench 2026-12-18). Less when the curve shows the
+// filter loses more than 1 dB there. Without a curve the filter may sit 0.5 MHz off IF1: no offset.
+#define NOMINAL_OFFSET_MAX    600000
+#define NOMINAL_LOSS_MAX      32                    // pureRSSI, 1 dB
+static freq_t nominal_offset_if1 = 0;               // IF1 the cached offset holds for, 0 = recompute
+static int32_t nominal_offset;
+
+static int32_t nominal_IF_offset(void)
+{
+  if (!bpf_curve_valid())
+    return 0;
+  if (nominal_offset_if1 != config.frequency_IF1) {
+    int32_t o = NOMINAL_OFFSET_MAX;
+    while (o > 0 && bpf_curve_level(config.frequency_IF1 - o) < -NOMINAL_LOSS_MAX)
+      o -= 25000;
+    nominal_offset = o;
+    nominal_offset_if1 = config.frequency_IF1;
+  }
+  return nominal_offset;
+}
 #endif
 
 void clear_frequency_cache(void)
@@ -436,6 +459,12 @@ void set_input_path(freq_t f)
   else if (direct_test && f >= 830000000 && f < 1130000000)
     signal_path = PATH_DIRECT;
   else if (config.direct && f >= config.direct_start && f < config.direct_stop)
+    signal_path = PATH_DIRECT;
+#define DIRECT_IF_SPAN  10000000
+  // MAX2871 units (ZS407): the Si4468 LO leaks into the mixer and shows 0.47 and 1.47 MHz below the IF (-74 dBm),
+  // at wide RBW also with spur removal. Around the IF the direct path, without mixer and LO, is free of it (bench
+  // 2026-12-19). A direct range set by the user takes precedence.
+  else if (!config.direct && max2871 && f + DIRECT_IF_SPAN > config.frequency_IF1 && f < config.frequency_IF1 + DIRECT_IF_SPAN)
     signal_path = PATH_DIRECT;
   else if(config.ultra && ((config.ultra_start == ULTRA_AUTO && f > ultra_start) || (config.ultra_start != ULTRA_AUTO && f >config.ultra_start))) {
     LO_harmonic = (f > (config.harmonic_start?config.harmonic_start:ULTRA_MAX_FREQ));
@@ -1995,12 +2024,27 @@ void set_AGC_LNA(void) {
 #endif
 
 #ifdef __SI4463__
-void set_AGC_LNA(void) {
-  uint8_t v = 0;
+// Si4468 gain of the expert AGC and LNA buttons, the AGC_OVERRIDE (0xD0) byte: bit 7 PGA AGC off, bits 6:4 PGA gain
+// (0 = 6 dB, 1 = 9, 2 = 12, 6 = 0, 7 = 3 dB), bit 3 LNA AGC off, bits 2:0 LNA gain (0 = max .. 7 = max - 21 dB).
+// With any override the chip computes its RSSI as if both stages were at minimum gain (bench 2026-12-18), so a fixed
+// gain needs the gain above minimum taken off the reading. Both fixed modes leave the Si4468 without the distortion
+// lines a strong signal makes under AGC, and read correctly over 70 dB of drive:
+//   AGC off: both at minimum, no correction, about 20 dB less sensitivity
+//   LNA off: LNA at minimum, PGA at 12 dB (12 dB correction), 7..16 dB less sensitivity
+// The former values (AGC off: PGA fixed at 12 dB, LNA on: LNA at minimum under AGC) read 3..33 dB high.
+#define SI_GAIN_ALL_MIN     0xEF
+#define SI_GAIN_LNA_MIN     0xAF
+static uint8_t si_gain_override(void)
+{
   if (!S_STATE(setting.agc))
-    v |= 0x80 + 0x20;     // Inverse!!!!
-  if (S_STATE(setting.lna))
-    v |= 0x0F;     // Inverse!!!!
+    return SI_GAIN_ALL_MIN;
+  if (setting.lna == false)                 // explicitly off, not auto
+    return SI_GAIN_LNA_MIN;
+  return 0;                                 // the chip's AGC sets both
+}
+
+void set_AGC_LNA(void) {
+  uint8_t v = si_gain_override();
   SI446x_set_AGC_LNA(v);
   SI4432_old_v[0] = v;
 }
@@ -2412,9 +2456,9 @@ pureRSSI_t get_frequency_correction(freq_t f)      // Frequency dependent RSSI c
           cv += float_TO_PURE_RSSI(config.drive2_level_offset);
         if (actual_drive >= 3)
           cv += float_TO_PURE_RSSI(config.drive3_level_offset);
-        if (f>MIN_BELOW_IF_FREQ)
+        if (f>MIN_BELOW_IF_FREQ_CAL)
           cv += float_TO_PURE_RSSI(config.shift4_level_offset);
-        if (f>MAX_ABOVE_IF_FREQ)
+        if (f>MAX_ABOVE_IF_FREQ_CAL)
           cv += float_TO_PURE_RSSI(config.shift3_level_offset);
       }
 
@@ -3276,19 +3320,19 @@ freq_t spur_IF = static_spur_IF;
 static int32_t spur_shift_max = SPUR_SHIFT_DEFAULT;    // upward
 static int32_t spur_shift_min = SPUR_SHIFT_DEFAULT;    // downward, as a magnitude
 
-// How far the calibrated filter curve stays within 1.5 dB of IF1 from curve index k in direction dir (+1 up, -1 down)
-static int32_t bpf_curve_reach(int k, int dir)
+// How far the IF can move from the nominal in direction dir (+1 up, -1 down) while the calibrated filter curve stays
+// within 2 dB of the level at the nominal: a spur move may cost up to 2 dB (the curve corrects the reading). Only
+// inside the measured curve, at most 1.5 MHz. A nominal below IF1 has little room downwards: the spur check then
+// moves up.
+#define SPUR_MOVE_LOSS_MAX    64                    // pureRSSI, 2 dB
+static int32_t bpf_curve_reach(freq_t nominal, int dir)
 {
-  int j = k;
-  while (j + dir >= 0 && j + dir < BPF_CURVE_POINTS && config.bpf_curve[BPF_CURVE_BYTE(j + dir)] >= -15)
-    j += dir;
-  int32_t s = (dir > 0 ? j - k : k - j) * BPF_CURVE_STEP;
-  if (j + dir >= 0 && j + dir < BPF_CURVE_POINTS) {        // plus the part of the next step down to -1.5 dB
-    int a = config.bpf_curve[BPF_CURVE_BYTE(j)], b = config.bpf_curve[BPF_CURVE_BYTE(j + dir)];
-    if (a > b)
-      s += (a + 15) * BPF_CURVE_STEP / (a - b);
-  }
-  return (s < SPUR_SHIFT_DEFAULT ? SPUR_SHIFT_DEFAULT : s > 1500000 ? 1500000 : s);
+  pureRSSI_t limit = bpf_curve_level(nominal) - SPUR_MOVE_LOSS_MAX;
+  int32_t edge = (int32_t)(config.frequency_IF1 - nominal) * dir + (BPF_CURVE_POINTS / 2) * BPF_CURVE_STEP;  // to the curve end
+  int32_t s = 0;
+  while (s + 25000 <= edge && s + 25000 <= 1500000 && bpf_curve_level(nominal + dir * (s + 25000)) >= limit)
+    s += 25000;
+  return s;
 }
 
 // IF shift of the spur removal second pass: on a calibrated unit as far as the filter curve allows, else the 450 kHz
@@ -3444,10 +3488,13 @@ void fill_spur_table(void)
     spur_family_freq[SPUR_A3]  = (2*corr_IF - 4*SI4468_LOW_IF)/3;
     spur_family_freq[SPUR_B5]  = (3*corr_IF - 4*SI4468_LOW_IF)/2;
     spur_shift_max = spur_shift_min = SPUR_SHIFT_DEFAULT;
-    if (bpf_curve_valid()) {              // up and down to where the filter curve drops 1.5 dB below IF1, from the nominal IF
-      int k = (int32_t)(corr_IF - config.frequency_IF1) / BPF_CURVE_STEP + BPF_CURVE_POINTS / 2;   // curve index of the nominal
-      spur_shift_max = bpf_curve_reach(k, 1);
-      spur_shift_min = bpf_curve_reach(k, -1);
+    if (bpf_curve_valid()) {              // up and down to where the filter curve drops 2 dB below the nominal's level
+      spur_shift_max = bpf_curve_reach(corr_IF, 1);
+      spur_shift_min = bpf_curve_reach(corr_IF, -1);
+      if (spur_shift_max < SPUR_SHIFT_DEFAULT)
+        spur_shift_max = SPUR_SHIFT_DEFAULT;
+      if (spur_shift_min < SPUR_SHIFT_DEFAULT && corr_IF >= config.frequency_IF1)   // a nominal at IF1: as before
+        spur_shift_min = SPUR_SHIFT_DEFAULT;
     }
     int32_t D = spur_family_D();
     int32_t sb = (spur_shift_max > spur_shift_min ? spur_shift_max : spur_shift_min);
@@ -3817,8 +3864,8 @@ static void calculate_static_correction(void)                   // Calculate the
 #endif
 #ifdef __SI4463__
       getSI4463_RSSI_correction()
-
-#endif
+      - (si_gain_override() == SI_GAIN_LNA_MIN ? float_TO_PURE_RSSI(12) : 0)   // PGA 12 dB above minimum, the only
+#endif                                                                          // correction a fixed gain needs
       - get_signal_path_loss();
 
   pureRSSI_t temp = float_TO_PURE_RSSI(
@@ -3827,8 +3874,6 @@ static void calculate_static_correction(void)                   // Calculate the
 #endif
           + get_attenuation()
 #ifdef TINYSA4
-          - (S_STATE(setting.agc)? 0 : 33)
-          - (S_STATE(setting.lna)? 12 : 0)
           + (setting.extra_lna ? (max2871?-18: -26.5) : 0)                // checked
           + (setting.mode == M_GENLOW ? (old_temp - 35.0) / 13.0 : (old_temp - 35.0) / 20.0)      // About 7.7dB per 10 degrees C in output mode, 1 dB per 20 degrees in input mode
 #endif		  
@@ -4440,7 +4485,11 @@ again:                                                              // Spur redu
         if (!hw_if && actual_rbw_x10 < RBW_FOR_STATIC_TABLE && setting.mode == M_LOW && lf > static_spur_table[0] -  RBW_FOR_STATIC_TABLE * 100)
           local_IF = spur_IF; // static spur table IF
         else {
-          local_IF = config.frequency_IF1;          // the filter centre: a 0.5 MHz filter offset costs <= 1.5 dB either way
+          local_IF = config.frequency_IF1;
+          if (setting.mode == M_LOW && !tracking)   // input; the filter measurement stays at IF1
+            local_IF -= nominal_IF_offset();
+          else if (setting.mode == M_GENLOW)        // generator: its output level calibration holds 500 kHz below IF1, as
+            local_IF -= 500000;                     // up to V1.4333; at IF1 a ZS407 put out 1.5..2.4 dB less (bench 2026-12-18)
           setting.frequency_IF = local_IF;
           fill_spur_table();
         }
@@ -4467,8 +4516,11 @@ again:                                                              // Spur redu
               setting.spur_removal= S_AUTO_OFF;
             }
           }
+// LEVEL CAL measures the level jumps with the earlier split, which the level structure holds
+#define FLIP_MAX_FREQ   (in_calibration ? MAX_ABOVE_IF_FREQ_CAL : MAX_ABOVE_IF_FREQ)
+#define FLIP_MIN_FREQ   (in_calibration ? MIN_BELOW_IF_FREQ_CAL : MIN_BELOW_IF_FREQ)
           if (S_IS_AUTO(setting.below_IF)) {
-            if (((freq_t)lf > MAX_ABOVE_IF_FREQ && lf <= ULTRA_MAX_FREQ && !LO_harmonic)
+            if (((freq_t)lf > FLIP_MAX_FREQ && lf <= ULTRA_MAX_FREQ && !LO_harmonic)
                 || (!in_calibration && hw_if && (((uint32_t)(lf>>2)+1000000) / 2000000 ==  ((uint32_t)local_IF+1000000)/2000000))     // Avoid IF harmonic spur
                 )
               setting.below_IF = S_AUTO_ON; // Only way to reach this range. Use below IF in harmonic mode
@@ -4479,13 +4531,17 @@ again:                                                              // Spur redu
           if (S_STATE(setting.spur_removal)){         // If in low input mode and spur reduction is on
             if (setting.below_IF == S_AUTO_OFF &&       // Auto and not yet in below IF
 #ifdef TINYSA4
-#define HARMONIC_NO_BELOW_SPAN   30000000
-                ! ( max2871 && ((lf > 2 * local_IF - HARMONIC_NO_BELOW_SPAN && lf < 2 * local_IF + HARMONIC_NO_BELOW_SPAN) ||
-                               (lf > 3 * local_IF - HARMONIC_NO_BELOW_SPAN && lf < 3 * local_IF + HARMONIC_NO_BELOW_SPAN) ||
-                               (lf > 4 * local_IF - HARMONIC_NO_BELOW_SPAN && lf < 4 * local_IF + HARMONIC_NO_BELOW_SPAN))) &&
+// No flip near 2, 3 and 4 IF: there the first pass mirror and a second pass LO harmonic response coincide (carrier at
+// 4 IF: -5 dBc left at 2 IF, carrier at 5 IF: -16 dBc at 3 IF), with either LO chip. 2 IF needs 30 MHz for an internal
+// line 7 MHz off (bench 2026-12-18).
+#define HARMONIC_NO_BELOW_SPAN   10000000
+#define HARMONIC2_NO_BELOW_SPAN  30000000
+                ! ( (lf > 2 * local_IF - HARMONIC2_NO_BELOW_SPAN && lf < 2 * local_IF + HARMONIC2_NO_BELOW_SPAN) ||
+                    (lf > 3 * local_IF - HARMONIC_NO_BELOW_SPAN && lf < 3 * local_IF + HARMONIC_NO_BELOW_SPAN) ||
+                    (lf > 4 * local_IF - HARMONIC_NO_BELOW_SPAN && lf < 4 * local_IF + HARMONIC_NO_BELOW_SPAN)) &&
                 ( lf > ULTRA_MAX_FREQ ||    // Harmonic mode
                     lf < 400000000 ||       // below 400MHz use below IF
-                    ( lf < MAX_ABOVE_IF_FREQ && lf > MIN_BELOW_IF_FREQ) ) // From 2.1GHz to 3.35GHz use below IF
+                    ( lf < FLIP_MAX_FREQ && lf > FLIP_MIN_FREQ) ) // flip range, see set_freq_boundaries()
 #else
 #ifdef __ULTRA__
                 ( (lf > ULTRA_MAX_FREQ && (lf + local_IF) / setting.harmonic < MAX_LO_FREQ) || lf < local_IF - MIN_LO_FREQ  || ( lf + (uint32_t)local_IF< MAX_LO_FREQ && lf > MIN_BELOW_LO + local_IF) )
@@ -4561,7 +4617,8 @@ again:                                                              // Spur redu
               if (lf<LOW_SHIFT_FREQ) {   // below 2MHz
                 // The LO leak sits above the receive IF: move up, inside the filter. At 600k/850k the wide channel
                 // still admits the leak at +450 kHz, so a calibrated unit moves as far as the curve allows there.
-                local_IF += (actual_rbw_x10 >= 6000 && bpf_curve_valid() ? spur_shift_max : ZERO_HZ_SHIFT);
+                local_IF += (actual_rbw_x10 >= 6000 && bpf_curve_valid() ? spur_shift_max
+                             : ZERO_HZ_SHIFT + (setting.auto_IF ? nominal_IF_offset() : 0));   // IF1 + 450 kHz
                 LO_shifting = true;
               } else
               if (config.hide_21MHz && S_IS_AUTO(setting.below_IF)) {
@@ -4584,7 +4641,7 @@ again:                                                              // Spur redu
       } else {              // Output mode
 #ifdef __ULTRA__
         if (S_IS_AUTO(setting.below_IF)) {
-          if ((freq_t)lf > MAX_ABOVE_IF_FREQ && lf <= ULTRA_MAX_FREQ + 60000000)
+          if ((freq_t)lf > MAX_ABOVE_IF_FREQ_CAL && lf <= ULTRA_MAX_FREQ + 60000000)
             setting.below_IF = S_AUTO_ON; // Only way to reach this range. Use below IF in harmonic mode
           else
             setting.below_IF = S_AUTO_OFF; // default is above IF, Use below IF in harmonic mode
@@ -8301,10 +8358,10 @@ void set_jump_config(int i, float v) {
     config.drive3_level_offset = v;
     break;
   case 4:
-    config.shift3_level_offset = v; // MAX_ABOVE_IF_FREQ
+    config.shift3_level_offset = v; // MAX_ABOVE_IF_FREQ_CAL
     break;
   case 5:
-    config.shift4_level_offset = v; // MIN_BELOW_IF_FREQ
+    config.shift4_level_offset = v; // MIN_BELOW_IF_FREQ_CAL
     break;
   case 6:
     config.harmonic_level_offset = v;   // Used in calibrate harmonic
@@ -8328,7 +8385,7 @@ float get_jump_config(int i) {
   return 0;
 }
 
-enum {CS_NORMAL, CS_LNA, CS_SWITCH, CS_ULTRA, CS_ULTRA_LNA, CS_DIRECT_REF, CS_DIRECT, CS_DIRECT_LNA, CS_HARMONIC, CS_HARMONIC_LNA, /* CS_BPF_REF, CS_BPF, CS_CORRECTION_REF, CS_CORRECTION_LNA, */ CS_MAX };
+enum {CS_NORMAL, CS_LNA, CS_SWITCH, CS_ULTRA, CS_ULTRA_LNA, CS_HARMONIC, CS_HARMONIC_LNA, /* CS_BPF_REF, CS_BPF, CS_CORRECTION_REF, CS_CORRECTION_LNA, */ CS_MAX };
 #define ULTRA_HARMONIC_CAL_FREQ 5340000000
 #else
 enum {CS_NORMAL, CS_SWITCH, CS_MAX };
@@ -8402,6 +8459,134 @@ void calibrate_harmonic(void)
 #define CAL_MSG_Y   180
 #endif
 
+#ifdef TINYSA4
+// Si4468 image rejection with the 30 MHz CAL signal (CAL output to RF input): the I/Q amplitude and phase correction
+// that puts the image of the signal, 937.5 kHz below it, lowest. Over the amplitude x phase plane the image is one
+// smooth bowl, so a pattern search from (0,0) finds it. The best phase depends on the Si4468 gain state (one unit's
+// optimum moved 7 steps with the drive, bench 2026-12-18): the image is averaged over three attenuations. The search
+// runs with the receive IF at IF1, where the filter does not help and the bowl is deep: at the nominal IF (or the
+// 977.4 MHz units' static IF) the image is already near the noise and the search found points 3 dB worse.
+// Returns the image in dBc, the correction stays active; 0 when the CAL signal is missing or nothing improved.
+#define IRCAL_FREQ      30000000
+#define IRCAL_IMAGE     (IRCAL_FREQ - 2 * SI4468_LOW_IF)
+#define IRCAL_READS     5
+static const uint8_t ircal_att[] = { 0, 4, 8 };        // at 1 kHz RBW the corrected image stays >= 10 dB above the noise
+static float ircal_main[sizeof ircal_att];
+
+static float ircal_power(int j, freq_t f)                   // mean power at f, attenuation ircal_att[j], in mW
+{
+  set_attenuation(ircal_att[j]);
+  dirty = true;
+  perform(false, 0, f, false);
+  float s = 0;
+  for (int k = 0; k < IRCAL_READS; k++)
+    s += expf(PURE_TO_float(perform(false, 1, f, false)) * (logf(10.0) / 10.0));
+  return s / IRCAL_READS;
+}
+
+static float ircal_image(int a, int p)                      // image relative to the carrier, mean over the attenuations
+{
+  SI4463_set_ircal(IRCAL_BYTE(a), IRCAL_BYTE(p));
+  float sum = 0;
+  for (unsigned int j = 0; j < sizeof ircal_att; j++)
+    sum += ircal_power(j, IRCAL_IMAGE) / ircal_main[j];
+  return sum / sizeof ircal_att;
+}
+
+int ircal_search(void)
+{
+  uint8_t a0, p0;
+  SI4463_get_ircal(&a0, &p0);                               // the values in use: the chip's own or an earlier calibration
+  reset_settings(M_LOW);
+  set_refer_output(0);                                      // 30 MHz
+  set_sweep_frequency(ST_CENTER, IRCAL_FREQ);
+  set_sweep_frequency(ST_SPAN, 0);
+  set_RBW(10);                                              // 1 kHz
+  set_IF(config.frequency_IF1);                             // the filter centre, see above
+  setting.spur_removal = S_OFF;
+  int result = 0;
+  for (unsigned int j = 0; j < sizeof ircal_att; j++) {
+    ircal_main[j] = ircal_power(j, IRCAL_FREQ);
+    if (ircal_main[j] < 1e-6)                               // below -60 dBm: no CAL signal
+      goto done;
+  }
+  float start = ircal_image(IRCAL_VALUE(a0), IRCAL_VALUE(p0));
+  int a = 0, p = 0;
+  float best = ircal_image(0, 0);
+  static const int8_t move[4][2] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
+  for (int step = 8; step >= 1; step >>= 1) {
+    bool better = true;
+    while (better) {
+      better = false;
+      for (int d = 0; d < 4; d++) {
+        int na = a + move[d][0] * step, np = p + move[d][1] * step;
+        if (na < -31 || na > 31 || np < -31 || np > 31)
+          continue;
+        float v = ircal_image(na, np);
+        if (v < best) { best = v; a = na; p = np; better = true; }
+      }
+    }
+  }
+  if (best >= start) {                                      // keep what was there
+    SI4463_set_ircal(a0, p0);
+    goto done;
+  }
+  config.ircal_amp = IRCAL_VALID | IRCAL_BYTE(a);
+  config.ircal_ph  = IRCAL_VALID | IRCAL_BYTE(p);
+  result = (int)(logf(best) * (10.0 / logf(10.0)) - 0.5);
+done:
+  reset_settings(M_LOW);                                    // as the self test leaves it
+  SI4463_apply_ircal();
+  return result;
+}
+#endif
+
+#ifdef TINYSA4
+// Level of the CAL harmonic at f through test_path path (2 ultra, 4 direct, 5 direct + LNA), as the stages measure
+static float direct_cal_level(freq_t f, int path)
+{
+  reset_settings(M_LOW);
+  set_refer_output(0);
+  config.ultra = true;
+  maxFreq = 12000000000;
+  set_attenuation(0);
+  set_sweep_frequency(ST_CENTER, f);
+  set_sweep_frequency(ST_SPAN, 1000);
+  markers[0].mtype |= M_AVER;
+  setting.repeat = 10;
+  setting.rbw_x10 = 3000;
+  setting.spur_removal = S_OFF;
+  test_path = path;
+  force_signal_path = true;
+  set_average(0, AV_100);
+  test_acquire(TEST_POWER);
+  calibration_busy();
+  return marker_to_value(0);
+}
+
+// The direct path also picks up the CAL output inside the box, 7..12 dB below the harmonic that comes through the
+// cable and with an unknown phase: one harmonic can read several dB off (ZS407: the offset came out 2.4 dB high). The
+// offsets take the difference to the ultra path, calibrated just before, averaged over seven harmonics around the IF.
+static void calibrate_direct_path(void)
+{
+  float sum = 0, sum_lna = 0;
+  int n = 0;
+  freq_t f = (hw_if ? 900000000 : 930000000);
+  for (int k = 0; k < 7; k++, f += 30000000) {
+    float u = direct_cal_level(f, 2);
+    if (u < -90)                                // no usable harmonic
+      continue;
+    sum += u - direct_cal_level(f, 4);
+    sum_lna += u - direct_cal_level(f, 5);
+    n++;
+  }
+  if (n) {
+    config.direct_level_offset += sum / n;
+    config.direct_lna_level_offset += sum_lna / n;
+  }
+}
+#endif
+
 void calibrate(void)
 {
   int local_test_status;
@@ -8416,7 +8601,6 @@ void calibrate(void)
 
 //  setting.auto_IF = true;                         // set in selftest
 //  setting.frequency_IF = config.frequency_IF1;    // set in selftest
-  float direct_level=0.0;
   setting.test_argument = -7;
   selftest(0);
   int if_error = peakFreq - 30000000;
@@ -8427,12 +8611,13 @@ void calibrate(void)
     for (int k = 0; k < BPF_CURVE_POINTS; k++)                            // IF filter shape around the new IF1, from test 7
       config.bpf_curve[BPF_CURVE_BYTE(k)] = bpf_curve_new[k];
     bpf_curve_set_valid();
+    nominal_offset_if1 = 0;                                               // the nominal IF depends on the curve
     dynamic_spur_IF = 0;                                                  // the family windows depend on the curve: recompute
     fill_spur_table();
   }
   if (peakLevel < -45 || peakLevel > -30)
     goto low_level;
-  determine_direct_test_freq();
+  ircal_search();                                                         // Si4468 image rejection, at the new nominal IF
 #if 1   // Jump calibration not yet enabled
   //for (int j = 0; j < CALIBRATE_RBWS; j++) {
   //  set_RBW(power_rbw[j]);
@@ -8488,6 +8673,10 @@ void calibrate(void)
   //int current_correction_calibration = 0;
 #endif
   for (calibration_stage = CS_NORMAL; calibration_stage < CS_MAX ; calibration_stage++) {
+#ifdef TINYSA4
+    if (calibration_stage == CS_HARMONIC)             // after CS_ULTRA: the direct paths against the ultra path
+      calibrate_direct_path();
+#endif
     for (int k = 0; k<3; k++) {     // max 3 retries
       float offset = 0.0;
       for (int j= 0; j < CALIBRATE_RBWS; j++ ) {
@@ -8540,21 +8729,6 @@ void calibrate(void)
           force_signal_path = true;
           break;
 
-        case CS_DIRECT_REF:
-          test_path = 3;      // Ultra LNA
-          setting.spur_removal = S_OFF;
-          direct_common:
-          set_sweep_frequency(ST_CENTER, direct_test_freq);
-          force_signal_path = true;
-          break;
-#if 1
-        case CS_DIRECT:
-          test_path = 4;      // Direct path at 900MHz
-          goto direct_common;
-#endif
-        case CS_DIRECT_LNA:
-          test_path = 5;      // Direct lna path at 900MHz
-          goto direct_common;
 #if 1
         case CS_HARMONIC:
           test_path = 6;      // harmonic path
@@ -8636,7 +8810,6 @@ void calibrate(void)
 #ifdef TINYSA4
             || (calibration_stage == CS_LNA && stage_level < -60)
             || (calibration_stage == CS_ULTRA && stage_level < -60)
-            || (calibration_stage == CS_DIRECT_LNA && stage_level < direct_level - 50)
 #endif
         ) {
 #ifdef TINYSA4
@@ -8666,15 +8839,6 @@ low_level:
           }
         } else
 #endif
-        if (calibration_stage == CS_DIRECT_REF)
-          direct_level = marker_to_value(0);
-        else if (calibration_stage == CS_DIRECT)
-          offset = set_actual_power(direct_level);
-        else if (calibration_stage == CS_DIRECT_LNA){
-          offset = set_actual_power(direct_level);
-//          config.direct_level_offset = config.direct_lna_level_offset - (config.low_level_offset - config.lna_level_offset);
-        }
-        else
 #endif
           offset = set_actual_power(CAL_LEVEL);           // Should be -23.5dBm (V0.2) OR 25 (V0.3)
         calibration_busy();
