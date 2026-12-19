@@ -1,3 +1,12 @@
+V1.4363 2026-12-19 For all tinySA Ultra models
+- Fewer false lines next to strong signals: the lines 0.94 MHz and 0.63 MHz below a strong signal were 32 to 45 dB below it, now more than 60 dB below
+- Rerun LEVEL CAL once after this update: it now also tunes each unit against the 0.94 MHz line, and it calibrates the level of DIRECT MODE up to 3 dB more accurately
+- SPUR REMOVAL now also removes the mirrors of modulated or noisy strong signals over a wider range: 1.8 to 4.8 GHz on the ZS407 (was 2.4 to 4.5 GHz), up to 3.15 GHz on the ZS406 and up to 3.2 GHz on the ZS405 (both were up to 3.0 GHz)
+- ZS405: a strong signal near 4.89 GHz no longer shows a false signal near 2.93 GHz, 20 dB below it
+- ZS407: the internal signal near 1069 MHz is gone. Between 1060 and 1080 MHz the noise floor is 2 to 3 dB higher
+- Generator: the output level is no longer up to 2.4 dB too low on some units (since V1.4345)
+- INTERNALS: AGC OFF and LNA OFF now read levels correctly and show no distortion lines next to strong signals, at 20 dB (AGC OFF) or 7 to 16 dB (LNA OFF) less sensitivity
+
 V1.4360 2026-12-17 For all tinySA models
 - Every menu button that opens another menu now shows the small arrow in its top right corner, also MULTI BAND, CALC, SUBTRACT, the limit and band lists and the marker and trace choices
 - The value on the CALC and SUBTRACT buttons and the number on the MARKER and DELTA buttons are shown in blue
