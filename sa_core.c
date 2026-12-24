@@ -915,6 +915,8 @@ void set_decay(int d)
   if (setting.frequency_step == 0) {        // decay in ms
     d = (float)d * 500.0 * (float)sweep_points / (float)setting.actual_sweep_time_us;
   }
+  if (d > 254)                              // age[] counts in a byte: a larger value never decays
+    d = 254;
   setting.decay = d;
   dirty = true;
 }
