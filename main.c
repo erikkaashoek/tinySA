@@ -2656,6 +2656,7 @@ const version_t hw_version_text[] =
  { 155, 179,    "V0.4.5.1",     1,      0, " ZS405"},   // a unit reads 165..166
  { 180, 195,    "V0.4.5.1.1",   2,      0, " ZS405"},
  { 250, 350,    "V0.4.6",       3,      1, "+ ZS406"},
+ { 2051, 2199,  "V0.5.3",       103,    1, "+ ZS407"},   // a unit reads 2127
  { 2200, 2299,  "V0.5.4",       103,    1, "+ ZS407"},
 };
 #define MAX_VERSION_TEXT    (sizeof(hw_version_text) / sizeof(hw_version_text[0]))
