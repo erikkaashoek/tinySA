@@ -5156,7 +5156,8 @@ again:                                                              // Spur redu
 #endif
         return(0);         // abort
       }
-      if ( i==1 && MODE_OUTPUT(setting.mode) && setting.modulation != MO_NONE && setting.modulation != MO_EXTERNAL) { // if in output mode with modulation and LO setup done
+      // In output mode with modulation and LO setup done. Only an operation ends this loop: not for scanraw, which passes false
+      if ( i==1 && break_on_operation && setting.modulation != MO_NONE && setting.modulation != MO_EXTERNAL) {
 //        i = 1;              // Everything set so skip LO setting
 
 #if 0
