@@ -1,16 +1,19 @@
-V1.4386 2026-12-24 For all tinySA models
+V1.4390 2026-12-24 For all tinySA models
+- Console: "scan" and "scanraw" now measure the requested frequencies when the tinySA is in zero span. They measured every point at the start frequency, so a PC program got a wrong spectrum
 - A LEVEL CAL that fails no longer changes the calibration: the previous one stays in use. It left a partly new calibration behind
 - FREQ CORR stays in use after a LEVEL CAL, it was ignored until the next restart. LEVEL CAL now also uses the right levels above 2.4 GHz when FREQ CORR is set, they were 1 to 2 dB off at 5000 ppb: rerun LEVEL CAL once if you use FREQ CORR (Ultra only)
 - ZS405: with SPUR REMOVAL on and an RBW of 100 kHz or less, levels could read low on some units
 - During a LEVEL CAL and while its end screen waits for a touch the hardware version could change to Unknown, and the tinySA then measured with the wrong settings for a short time (Ultra only)
 - STORAGE: a save on a full SD card now reports a failure. It reported success, with an incomplete file (Ultra only)
-- The 10 to 500 keys of the SCALE/DIV keypad no longer accept more digits than fit, too many could disturb the tinySA
+- The 10 to 500 keys of the SCALE/DIV keypad no longer accept more digits than fit, too many could hang the tinySA until a restart
 - LISTEN no longer gives wrong sounds when a signal drops more than 16 dB below its peak
 - The beep of the trigger works again after a PULSE CAL, it stayed silent until the next restart (Ultra only)
 - Console: commands that arrive while the screen is being drawn can no longer hang the tinySA
 - Console: "scanraw" in generator mode with modulation on no longer hangs the tinySA
 - Console: a command that cannot run within 20 s, for example during a LEVEL CAL, now ends with "Command timeout" and the prompt, so a PC program no longer keeps waiting
-- Console: "text" without an open keypad no longer closes the next keypad that is opened
+- CONFIG > BRIGHTNESS can now also be left with a touch of the screen, before only with a click of the jog button (Ultra only)
+- LEVEL CAL > CALIBRATE above: the title with the frequency and level to connect now fits on the screen, its end was cut off (Ultra only)
+- Console: "text" without an open keypad is now refused. It changed the setting of the last keypad that was used, and closed the next keypad that was opened
 - Console: "leveloffset direct output {value}" is accepted, it only showed the usage text. "leveloffset switch output" does not exist on the Ultra and is now refused (Ultra only)
 - Console: after the command "avoid auto" the self test no longer shows Critical for a good tinySA (Ultra only)
 - Console: "selftest 1" and "selftest 3", tests for developers, are no longer in the firmware (Ultra only)
