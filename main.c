@@ -3332,10 +3332,12 @@ static void VNAShell_executeLine(char *line)
           if (result == MSG_TIMEOUT) {
             timeout_count++;
             if (timeout_count > 3) {
-              shell_printf("Command timeout\r\n");
               chSysLock();
+              bool stuck = shell_function != 0;   // 0: the sweep thread just took it and gives the prompt
               shell_function = 0;  // clear stuck command
               chSysUnlock();
+              if (stuck)
+                shell_printf("Command timeout" VNA_SHELL_NEWLINE_STR VNA_SHELL_PROMPT_STR);
               break;
             }
           }
