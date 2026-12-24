@@ -547,42 +547,52 @@ class Run:
         self.save("sd", res)
 
     # -- LEVEL CAL -------------------------------------------------------------------------------------------------
-    def cal_values(self):
-        text = self.u.cmd("leveloffset") + "\n" + self.u.cmd("if1") + "\n" + self.u.cmd("ircal")
-        return [x.replace("leveloffset ", "") for x in text.split("\n") if not x.startswith("usage")]
+    def level_cal(self, picture):
+        """One LEVEL CAL: did it complete, and the stored settings before and after it. The config is saved on the SD
+        card first, and loaded from it when it did change."""
+        u = self.u
+        assert "no card" not in u.cmd("sd_list"), "a LEVEL CAL needs an SD card to keep the config"
+        self.NAME = "precal"                    # left on the card when the config could not be restored
+        assert "precal.cfg" not in self.files(), "precal.cfg is still on the card: load it with LOAD CONFIG, delete it"
+        before = self.stored()
+        assert self.sd_save(7, "cfg"), "the config is not saved: no LEVEL CAL"
+        px = None
+        try:
+            u.cmd("resume")
+            u.raw("menu 10 3 1 2", quiet=3, timeout=5)
+            end = time.time() + 300
+            while px is None and time.time() < end:
+                try:
+                    px = u.capture(30)          # answered when the LEVEL CAL waits for a touch
+                except Timeout:
+                    time.sleep(3)
+            if px is not None:
+                Image.fromarray(px).save(self.out / picture)
+        finally:                                # whatever happened: the config as it was
+            u.touch(u.width // 2, u.height // 2)
+            time.sleep(3)
+            u.sync()
+            after = self.stored()
+            if after != before or px is None:
+                self.sd_load(4, "cfg")
+                time.sleep(4)
+                u.sync()
+            assert self.stored() == before, "THE CONFIG IS NOT RESTORED: it is on the card as " + self.made["cfg"]
+            self.sd_clean()
+        assert px is not None, "no end screen of the LEVEL CAL"
+        # the message lines at the end: red when it failed, green when it completed
+        red = (np.abs(px[196:236, 20:240].astype(int) - (248, 128, 128)).max(axis=2) < 9).sum()
+        return bool(red <= 100), before, after
 
     def cal(self):
         """LEVEL CAL, and the stored config back from the SD card. Only when asked for by name."""
-        if not self.ultra or "no card" in self.u.cmd("sd_list"):
-            log("cal: needs an SD card to keep the config")
+        if not self.ultra:
+            log("cal: only for the Ultra, the basic cannot keep its config")
             return
-        u = self.u
-        self.NAME = "precal"                    # left on the card when the config could not be restored
-        assert "precal.cfg" not in self.files(), "precal.cfg is still on the card: load it with LOAD CONFIG, delete it"
-        assert self.sd_save(7, "cfg"), "the config is not saved: no LEVEL CAL"
-        res = {"before": self.cal_values()}
-        u.cmd("resume")
-        u.raw("menu 10 3 1 2")
-        time.sleep(100)
-        for _ in range(8):
-            u.raw("", quiet=2, timeout=30)
-            try:
-                px = u.capture(26)
-                break
-            except Timeout:
-                pass
-        Image.fromarray(px).save(self.out / "cal.png")
-        u.touch(u.width // 2, u.height // 2)
-        u.sync()
-        res["after"] = self.cal_values()
-        self.sd_load(4, "cfg")
-        time.sleep(4)
-        u.sync()
-        res["restored"] = self.cal_values() == res["before"]
-        assert res["restored"], "THE CONFIG IS NOT RESTORED: it is on the card as " + self.made["cfg"]
-        self.sd_clean()
-        u.cmd("pause")
-        self.save("cal", res)
+        completes, _, after = self.level_cal("cal.png")
+        lines = "\n".join(after[k] for k in ("leveloffset", "if1", "ircal")).split("\n")
+        self.save("cal", {"completes": completes,
+                          "after": [x.replace("leveloffset ", "") for x in lines if not x.startswith("usage")]})
 
     # -- errors of the past ----------------------------------------------------------------------------------------
     def key(self, column, row):
@@ -849,6 +859,8 @@ def compare_part(part, da, db, a, b):
         return ["%s: %s -> %s" % (k, a.get(k), b.get(k)) for k in sorted(set(a) | set(b))
                 if a.get(k) != b.get(k) or b.get(k) in (False, None)], len(a)
     if part == "cal":
+        if not b["completes"]:
+            diff.append("the LEVEL CAL fails: look at cal.png")
         for x, y in zip(a["after"], b["after"]):
             if x != y and not (x.split()[0] == y.split()[0] and x.split()[0] not in ("stored",)
                                and numbers_close(x, y, 0.01 if "GHz" in x else 0.5)):

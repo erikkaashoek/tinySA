@@ -13,7 +13,10 @@ in both runs that are compared. Parts:
   lines     false lines next to a strong signal, with SPUR REMOVAL off and auto
   trigger   auto, normal and single on a burst signal
   measure   the MEASURE functions: the markers they place, and a picture of each
-  calfail   LEVEL CAL without the CAL signal: it must fail and change nothing. Only when named
+  genscan   `scanraw` while it is a generator, without and with modulation. Only when named: firmware before V1.4390
+            hangs until a restart
+  calfail   LEVEL CAL without the CAL signal, and with a 30 MHz signal without harmonics: it must fail and change
+            nothing. Only when named
 
 The unit under test shows its result in <dir>/*.json and *.png.
 """
@@ -154,6 +157,47 @@ class Pair:
         s = np.abs(np.fft.rfft((v - v.mean()) * np.hanning(len(v)), n))
         return float(s.argmax() * len(v) / (t[-1] + t[1]) * 1000 / n)
 
+    def genscan(self):
+        """`scanraw` must come back with all its points while the unit is a generator, and leave its signal as it was."""
+        res = {}
+        u = self.dut.u
+        self.ref.u.cmds("attenuate 10")
+        self.generator(self.dut, 100 * M, -30)
+        u.cmds("modulation depth 80", "modulation freq 1000", "modulation deviation 50000", "modulation period 5m",
+               "modulation ontime 1m", "modulation count 0")
+        for mod in ("off", "am", "fm", "burst"):
+            u.cmd("modulation " + mod)
+            for start, stop in ((100, 101), (300, 300)):
+                time.sleep(0.7)
+                before = self.signal()
+                name = "%s, scanraw %d-%d MHz" % (mod, start, stop)
+                t = time.time()
+                try:
+                    n = len(self.dut.scanraw(start * M, stop * M, 101))
+                    u.sync()
+                except (AssertionError, ValueError, Timeout) as e:
+                    self.dut.left = True        # no more commands: they would wait for ever
+                    raise RuntimeError("%s hangs the unit, restart it: %r" % (name, e))
+                res[name + ": points"] = n
+                time.sleep(0.7)
+                after = self.signal()
+                log("genscan", name, "%.2f s" % (time.time() - t - 0.7), np.round(before, 1), np.round(after, 1))
+                ok = np.abs(after - before)[:3].max() < 3
+                if mod == "fm":                 # the levels do not show FM. The width of the others is chance
+                    ok = ok and 0.65 < after[3] / before[3] < 1.5 and after[3] > 15
+                res[name + ": the signal is as before"] = bool(ok)
+        u.cmds("modulation off", "output off")
+        return res
+
+    def signal(self):
+        """Low, middle and high level of the 100 MHz signal in 30 ms, and its width in kHz."""
+        x, _ = self.zero_span(self.ref, 100 * M, "300", 30)
+        self.ref.u.cmds("sweep 99M 101M 145", "rbw 10", "sweeptime 0")
+        p = 10 ** (self.ref.scan(100 * M - 150000, 100 * M + 150000, 61, 6) / 10)
+        f = np.linspace(-150, 150, len(p))
+        mean = (p * f).sum() / p.sum()
+        return np.append(np.percentile(x, (5, 50, 95)), np.sqrt((p * (f - mean) ** 2).sum() / p.sum()))
+
     # -- the unit under test is the receiver -----------------------------------------------------------------------
     def input(self):
         u = self.dut.u
@@ -259,72 +303,25 @@ class Pair:
     # -- LEVEL CAL -------------------------------------------------------------------------------------------------
     def calfail(self):
         """Without the CAL signal the LEVEL CAL must fail, and leave the calibration as it was. The second time the
-        other unit gives a 30 MHz signal, which goes off when the first level offset is new: up to V1.4366 a part of
-        the calibration was then changed, and stored. The config is saved on the SD card first, and loaded from it
-        when it did change."""
-        res = self.failing_cal("no signal", False)
+        other unit gives a 30 MHz signal, without the harmonics of the CAL signal: this is seen when a part of the
+        calibration is already new. Firmware before V1.4390 completes and stores a wrong calibration. The config is
+        saved on the SD card first, and loaded from it when it did change."""
+        res = self.failing_cal("no signal")
         self.generator(self.ref, 30 * M, self.CAL_LEVEL)
-        res.update(self.failing_cal("signal lost halfway", True))
+        res.update(self.failing_cal("no harmonics"))
         self.ref.u.cmd("output off")
         return res
 
     CAL_LEVEL = -28.5                           # about the -35 dBm of the CAL signal, after the pad
 
-    def failing_cal(self, how, signal):
-        d = self.dut
-        d.defaults()
-        assert "no card" not in d.u.cmd("sd_list"), "calfail needs an SD card to keep the config"
-        d.NAME = "precal"                       # left on the card when the config could not be restored
-        assert "precal.cfg" not in d.files(), "precal.cfg is still on the card: load it with LOAD CONFIG, delete it"
-        before = d.stored()
-        assert d.sd_save(7, "cfg"), "the config is not saved: no LEVEL CAL"
-        px = None
-        try:
-            d.u.cmd("resume")
-            d.u.raw("menu 10 3 1 2", quiet=3, timeout=5)
-            if signal:
-                self.signal_off_halfway()
-            end = time.time() + 200
-            while px is None and time.time() < end:
-                try:
-                    px = d.u.capture(30)        # answered when the LEVEL CAL waits for a touch
-                except Timeout:
-                    time.sleep(3)
-            if px is not None:
-                Image.fromarray(px).save(self.out / ("calfail " + how + ".png"))
-        finally:                                # whatever happened: the config as it was
-            d.u.touch(d.u.width // 2, d.u.height // 2)
-            time.sleep(3)
-            d.u.sync()
-            after = d.stored()
-            changed = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
-            if changed or px is None:
-                d.sd_load(4, "cfg")
-                time.sleep(4)
-                d.u.sync()
-            assert d.stored() == before, "THE CONFIG IS NOT RESTORED: it is on the card as " + d.made["cfg"]
-            d.sd_clean()
+    def failing_cal(self, how):
+        self.dut.defaults()
+        completes, before, after = self.dut.level_cal("calfail " + how + ".png")
+        changed = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
         for k, v in changed.items():
             log("CHANGED", k, "\n", v[0], "\n->\n", v[1])
-        assert px is not None, "no end screen of the LEVEL CAL"
-        # the message lines at the end: red when it failed, green when it completed
-        red = ((px[196:236, 20:240].astype(int) - (248, 128, 128)).__abs__().max(axis=2) < 9).sum()
-        return {how + ": the LEVEL CAL fails": bool(red > 100),
+        return {how + ": the LEVEL CAL fails": not completes,
                 how + ": a failed LEVEL CAL changes nothing": not changed, how + ": changed": changed}
-
-    def signal_off_halfway(self):
-        """`leveloffset` is answered during a LEVEL CAL: it is set to 0 and then to the first new value."""
-        t = time.time()
-        zero = False
-        while time.time() - t < 120:
-            first = self.dut.u.cmd("leveloffset").split("\n")[0]
-            if first == "leveloffset low 0.0":
-                zero = True
-            elif zero:
-                break
-            time.sleep(0.3)
-        self.ref.u.cmd("output off")
-        log("signal off after %.0f s, %s" % (time.time() - t, first))
 
     def run(self, parts):
         for part in parts or self.PARTS:
@@ -343,7 +340,7 @@ def compare(da, db, parts):
     if ia["id"] != ib["id"]:
         print("NOT THE SAME UNIT")
     total = 0
-    for part in parts or Pair.PARTS + ("calfail",):
+    for part in parts or Pair.PARTS + ("genscan", "calfail"):
         fa, fb = da / (part + ".json"), db / (part + ".json")
         if not (fa.exists() and fb.exists()):
             continue
