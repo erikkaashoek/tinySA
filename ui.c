@@ -8683,10 +8683,17 @@ static FRESULT sa_create_file(char *fs_filename)
   return res;
 }
 
+// f_write() reports no error on a full card, it only writes less
+static FRESULT sa_write_file(const void *buf, UINT len)
+{
+  UINT size;
+  FRESULT res = f_write(fs_file, buf, len, &size);
+  return res == FR_OK && size != len ? FR_DENIED : res;
+}
+
 static void sa_save_file(uint8_t format) {
   uint16_t *buf_16;
   int i, y;
-  UINT size;
   char fs_filename[FF_LFN_BUF];
 #ifdef __DISABLE_HOT_INSERT__
   if (!sd_card_inserted_at_boot) {
@@ -8750,13 +8757,13 @@ static void sa_save_file(uint8_t format) {
        */
       case FMT_BMP_FILE:
       buf_16 = spi_buffer;
-      res = f_write(fs_file, bmp_header_v4, BMP_HEAD_SIZE, &size); // Write header struct
+      res = sa_write_file(bmp_header_v4, BMP_HEAD_SIZE); // Write header struct
 //      total_size+=size;
       ili9341_set_background(LCD_SWEEP_LINE_COLOR);
       for (y = LCD_HEIGHT-1; y >= 0 && res == FR_OK; y--) {
         ili9341_read_memory(0, y, LCD_WIDTH, 1, buf_16);
         swap_bytes(buf_16, LCD_WIDTH);
-        res = f_write(fs_file, buf_16, LCD_WIDTH*sizeof(uint16_t), &size);
+        res = sa_write_file(buf_16, LCD_WIDTH*sizeof(uint16_t));
 //        total_size+=size;
         ili9341_fill(LCD_WIDTH-1, y, 1, 1);
       }
@@ -8775,7 +8782,7 @@ static void sa_save_file(uint8_t format) {
           if (file_mask & 8)  buf += plot_printf(buf, 100, " %.3f", value(measured[TRACE_STORED2][i]));
           if (file_mask & 16) buf += plot_printf(buf, 100, " %.3f", value(measured[TRACE_TEMP][i]));
           buf += plot_printf(buf, 100, "\r\n");
-          res = f_write(fs_file, (char *)spi_buffer, buf - (char *)spi_buffer, &size);
+          res = sa_write_file(spi_buffer, buf - (char *)spi_buffer);
         }
       break;
       case FMT_TBL_FILE:
@@ -8785,7 +8792,7 @@ static void sa_save_file(uint8_t format) {
             buf += plot_printf(buf, 100, "%U, ", setting.limits[current_trace][i].frequency);
             buf += plot_printf(buf, 100, "%f ", setting.limits[current_trace][i].level);
             buf += plot_printf(buf, 100, "\r\n");
-            res = f_write(fs_file, (char *)spi_buffer, buf - (char *)spi_buffer, &size);
+            res = sa_write_file(spi_buffer, buf - (char *)spi_buffer);
           }
         }
       break;
@@ -8797,7 +8804,7 @@ static void sa_save_file(uint8_t format) {
             buf += plot_printf(buf, 100, "%U, ", setting.bands[i].start);
             buf += plot_printf(buf, 100, "%U, ", setting.bands[i].end);
             buf += plot_printf(buf, 100, "%f, \"%s\"\r\n", setting.bands[i].level, setting.bands[i].name);  // name: older firmware ignores it
-            res = f_write(fs_file, (char *)spi_buffer, buf - (char *)spi_buffer, &size);
+            res = sa_write_file(spi_buffer, buf - (char *)spi_buffer);
           }
         }
       break;
@@ -8810,7 +8817,7 @@ static void sa_save_file(uint8_t format) {
       {
         const char *src = (const char*)FLASH_START_ADDRESS;
         const uint32_t total = FLASH_TOTAL_SIZE;
-        res = f_write(fs_file, src, total, &size);
+        res = sa_write_file(src, total);
       }
       break;
 #endif
@@ -8828,7 +8835,7 @@ static void sa_save_file(uint8_t format) {
       //      (sizeof (setting)) - sizeof setting.checksum
             (void *)&setting.checksum - (void *) &setting
             );
-        res = f_write(fs_file, src, total, &size);
+        res = sa_write_file(src, total);
       }
       break;
       /*
@@ -8845,11 +8852,13 @@ static void sa_save_file(uint8_t format) {
       //      (sizeof (config)) - sizeof setting.config
             (void *)&config.checksum - (void *) &config
             );
-        res = f_write(fs_file, src, total, &size);
+        res = sa_write_file(src, total);
       }
       break;
     }
-    f_close(fs_file);
+    FRESULT close_res = f_close(fs_file);         // writes the last data
+    if (res == FR_OK)
+      res = close_res;
 //    shell_printf("Close = %d\r\n", res);
 //    testLog();
 //    time = chVTGetSystemTimeX() - time;
