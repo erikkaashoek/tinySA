@@ -256,12 +256,12 @@ VNA_SHELL_FUNCTION(cmd_lna)
 
 VNA_SHELL_FUNCTION(cmd_avoid)
 {
-  extern freq_t dynamic_spur_table[];       // Frequencies to be calculated
-  extern int dynamic_spur_table_size;
+  extern const freq_t *spur_table;          // the table in use: static, from selftest 1, or empty
+  extern int spur_table_size;
   int m = generic_option_cmd("avoid", "auto|off|on|dump", argc, argv[0]);
   if (m == 3) {
-    for (int i=0; i < dynamic_spur_table_size; i++)
-      shell_printf("%D\n",dynamic_spur_table[i]);
+    for (int i=0; i < spur_table_size; i++)
+      shell_printf("%D\n",spur_table[i]);
   }
   else if (m>=0) {
     set_avoid(m);
@@ -918,7 +918,13 @@ usage:
 VNA_SHELL_FUNCTION(cmd_selftest)
 {
   if (argc < 1 || argc > 2 || argv[0][0] == '?') {
-    usage_printf("selftest (1-3) [arg]\r\n");
+#ifdef __SELFTEST_DEVELOPER__
+    usage_printf("selftest 0-3|6-10 [arg]\r\n");
+#elif defined(TINYSA4)
+    usage_printf("selftest 0|6-10 [arg]\r\n");
+#else
+    usage_printf("selftest 0 [arg]\r\n");
+#endif
     return;
   }
   setting.test = my_atoi(argv[0]);

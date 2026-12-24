@@ -3292,14 +3292,16 @@ static  const freq_t static_spur_table_plus[] =     // Valid for IF=977.4MHz
 
 #define STATIC_SPUR_TABLE_SIZE_PLUS sizeof(static_spur_table_plus)/8
 
+#ifdef __SELFTEST_DEVELOPER__
 #define MAX_DYNAMIC_SPUR_TABLE_SIZE 100
-freq_t dynamic_spur_table[MAX_DYNAMIC_SPUR_TABLE_SIZE];       // Frequencies to be calculated
-int dynamic_spur_table_size = 0;
+static freq_t dynamic_spur_table[MAX_DYNAMIC_SPUR_TABLE_SIZE];       // Filled by selftest 1
+static int dynamic_spur_table_size = 0;
+static int always_use_dynamic_table = false;
+#endif
 freq_t dynamic_spur_IF = 0;
 int dynamic_spur_rbw = 0;
-static int always_use_dynamic_table = false;
 
-static  freq_t *spur_table = (freq_t *)static_spur_table;
+const freq_t *spur_table = static_spur_table;
 int spur_table_size = STATIC_SPUR_TABLE_SIZE;
 freq_t spur_IF = static_spur_IF;
 
@@ -3440,45 +3442,37 @@ int binary_search_table(freq_t f, const freq_t *table, int table_size, int gate)
 void fill_spur_table(void)
 {
   freq_t corr_IF;
-  uint32_t spur_factor;
-//  if (hw_if)
-//    spur_factor = setting.frequency_IF; // DEFAULT_IF_PLUS;
-//  else
-    spur_factor = 937746;
 
-
+#ifdef __SELFTEST_DEVELOPER__
   if (always_use_dynamic_table) {       // Only after doing selftest 1
     spur_table = dynamic_spur_table;
     spur_table_size = dynamic_spur_table_size;
     return;
   }
+#endif
   if (actual_rbw_x10 < RBW_FOR_STATIC_TABLE && !hw_if) {         // if less then 1100kHz use static table
 #if 0
     if (hw_if) {
-      spur_table = (freq_t *)static_spur_table_plus;
+      spur_table = static_spur_table_plus;
       spur_table_size = STATIC_SPUR_TABLE_SIZE_PLUS;
       spur_IF = static_spur_IF_plus;
     } else
 #endif
     {
-      spur_table = (freq_t *)static_spur_table;
+      spur_table = static_spur_table;
       spur_table_size = STATIC_SPUR_TABLE_SIZE;
       spur_IF = static_spur_IF;
     }
     return;
   }
+  spur_table_size = 0;      // no table, also when the cached windows below are still good
   corr_IF = setting.frequency_IF;
   if (dynamic_spur_IF == corr_IF && dynamic_spur_rbw == actual_rbw_x10)
     return;
   dynamic_spur_IF = corr_IF;
   dynamic_spur_rbw = actual_rbw_x10;
-  dynamic_spur_table_size = 0;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 132000000;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 153000000;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 174600000;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 219000000;
   {                         // The internal spurs are found from the actual LO setting by spur_family_offset(), so
-                            // the dynamic table stays empty. On the hw_if units the former entries IF/4 - 400 kHz,
+                            // there is no table. On the hw_if units the former entries IF/4 - 400 kHz,
                             // 2IF/3 + 160 kHz and 3IF/2 held no line of their own (bench 2026-11-16/17); on the
                             // 977.4 MHz units the former entries were the same families (bench 2026-11-18).
     spur_family_freq[SPUR_A4]  = (corr_IF - 4*SI4468_LOW_IF)/4;
@@ -3506,8 +3500,6 @@ void fill_spur_table(void)
         spur_family_hi[i] = 0;
     }
   }
-  spur_table = dynamic_spur_table;
-  spur_table_size = dynamic_spur_table_size;
 #if 0
   return; // TODO remove spur table updating.
   for (i=0; i < sizeof(spur_div)/sizeof(uint8_t); i++)
@@ -7542,7 +7534,7 @@ common_silent:
 
 extern void menu_autosettings_cb(int item, uint16_t data);
 
-#ifdef TINYSA4
+#ifdef __SELFTEST_DEVELOPER__
 int last_spur = 0;
 int add_spur(int f, float p)
 {
@@ -7729,7 +7721,7 @@ quit:
     ignore_stored = false;
     reset_settings(M_LOW);
     set_refer_output(-1);
-#ifdef TINYSA4
+#ifdef __SELFTEST_DEVELOPER__
   } else if (test == 1) {
     float average, p;
     freq_t start = get_sweep_frequency(ST_START);
@@ -7825,8 +7817,7 @@ quit:
     reset_settings(M_LOW);
     set_sweep_frequency(ST_START, start);
     set_sweep_frequency(ST_STOP, stop);
-#endif
-  } else if (false && test == 2) {                                   // Attenuator test
+  } else if (test == 2) {                                   // Attenuator test
     in_selftest = true;
     reset_settings(M_LOW);
 #if 1
@@ -7861,7 +7852,6 @@ quit:
     test_validate(TEST_ATTEN);                       // Validate test
 #endif
     reset_settings(M_LOW);
-#ifdef TINYSA4
   } else if (test == 3) {                       // RBW step time search
 #define R_TABLE_SIZE 5
 static int R_table[R_TABLE_SIZE] = {1,3,-3,4,5};

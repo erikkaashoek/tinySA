@@ -53,7 +53,8 @@
 #define __ADF4351__
 #define __NEW_SWITCHES__
 #define __ULTRA_OUT__        // Use ADF output over LOW out
-#define __SI5351__
+//#define __SI5351__           // Reference for the LO from a Si5351, its shifting is switched off in ADF4351_Setup()
+//#define __SELFTEST_DEVELOPER__ // selftest 1 (spur search), 2 (attenuator) and 3 (step delay search)
 #endif
 #define __PE4302__
 //#define __SIMULATION__
