@@ -7638,6 +7638,7 @@ void selftest(int test)
 #ifdef TINYSA4
   bool old_ultra = config.ultra;
   config.ultra = true;
+  debug_avoid = false;                        // It overwrites the reference trace of the tests
 //  if (adc_vbat_read() < 3800) {
 //    drawMessageBox("Battery low", "Charge before testing", 2000);
 //    goto quit;

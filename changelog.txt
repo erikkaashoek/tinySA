@@ -1,4 +1,4 @@
-V1.4385 2026-12-24 For all tinySA models
+V1.4386 2026-12-24 For all tinySA models
 - A LEVEL CAL that fails no longer changes the calibration: the previous one stays in use. It left a partly new calibration behind
 - FREQ CORR stays in use after a LEVEL CAL, it was ignored until the next restart. LEVEL CAL now also uses the right levels above 2.4 GHz when FREQ CORR is set, they were 1 to 2 dB off at 5000 ppb: rerun LEVEL CAL once if you use FREQ CORR (Ultra only)
 - ZS405: with SPUR REMOVAL on and an RBW of 100 kHz or less, levels could read low on some units
@@ -12,6 +12,7 @@ V1.4385 2026-12-24 For all tinySA models
 - Console: a command that cannot run within 20 s, for example during a LEVEL CAL, now ends with "Command timeout" and the prompt, so a PC program no longer keeps waiting
 - Console: "text" without an open keypad no longer closes the next keypad that is opened
 - Console: "leveloffset direct output {value}" is accepted, it only showed the usage text. "leveloffset switch output" does not exist on the Ultra and is now refused (Ultra only)
+- Console: after the command "avoid auto" the self test no longer shows Critical for a good tinySA (Ultra only)
 - Console: "selftest 1" and "selftest 3", tests for developers, are no longer in the firmware (Ultra only)
 
 V1.4366 2026-12-19 For all tinySA Ultra models
