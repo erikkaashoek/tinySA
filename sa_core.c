@@ -8673,6 +8673,10 @@ void calibrate(void)
   set_trace_scale(10);
   set_sweep_points(POINTS_COUNT);
   force_signal_path = false;
+  // The last step was measured on the CAL harmonic at 2.43 GHz: about -80 dBm, and below -110 dBm (noise) when another
+  // 30 MHz signal without harmonics is connected. The steps above and the direct path need these harmonics
+  if (actual_t[POINTS_COUNT/3] < -100)
+    goto low_level;
 
 #endif
 #endif
