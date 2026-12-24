@@ -7675,6 +7675,8 @@ void selftest(int test)
         no_wait = true;
       }
       test_step -= 1;
+      if ((unsigned int)test_step >= TEST_COUNT)  // no such test
+        goto quit;
     }
     do {
       test_prepare(test_step);
