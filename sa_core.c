@@ -4461,8 +4461,9 @@ modulation_again:
 #endif
 
 
-    if (/* MODE_INPUT(setting.mode) && */ i > 0 && FREQ_IS_CW())              // In input mode in zero span mode after first setting of the LO's
+    if (/* MODE_INPUT(setting.mode) && */ i > 0 && FREQ_IS_CW() && setting.frequency_step == 0) // In input mode in zero span mode after first setting of the LO's
       goto skip_LO_setting;                                             // No more LO changes required, save some time and jump over the code
+                                                                        // (scan and scanraw can step through their own frequencies while the sweep is at zero span)
 
 
     // -------------- START Calculate the IF -----------------------------
