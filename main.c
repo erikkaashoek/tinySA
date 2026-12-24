@@ -2653,7 +2653,7 @@ typedef struct version_t {
 
 const version_t hw_version_text[] =
 {
- { 165, 179,    "V0.4.5.1",     1,      0, " ZS405"},
+ { 155, 179,    "V0.4.5.1",     1,      0, " ZS405"},   // a unit reads 165..166
  { 180, 195,    "V0.4.5.1.1",   2,      0, " ZS405"},
  { 250, 350,    "V0.4.6",       3,      1, "+ ZS406"},
  { 2200, 2299,  "V0.5.4",       103,    1, "+ ZS407"},
@@ -2662,28 +2662,40 @@ const version_t hw_version_text[] =
 
 uint16_t hwid = 0;
 uint16_t hw_if = 0;
-char *hw_text = "";
+const char *hw_text = "";
+const char *hw_version = "Unknown";
+uint16_t hw_version_adc;
 
-const char *get_hw_version_text(void)
+// Identify the board from its version voltage. Only once, at start-up: a wrong reading later on would change the
+// hardware type of a running unit. Shortly after power on the voltage may still be settling, so it counts only when
+// the averages over two successive blocks of 16 ms agree within one count and the table has it. An unknown board is
+// given up after 1 s.
+#define HW_ADC_SAMPLES  16
+static void detect_hw_version(void)
 {
-  int v2 = -100;
-  int v = adc1_single_read(0);
-  while (v-v2 < -20 || v-v2 > +20) {
-    v2 = v;
-    chThdSleepMilliseconds(1);
-    v = adc1_single_read(0);
-  }
-  for (size_t i=0; i<MAX_VERSION_TEXT;i++) {
-    if (hw_version_text[i].min_adc <= v && v <= hw_version_text[i].max_adc) {
-      hwid = hw_version_text[i].hwid;
-      hw_if = hw_version_text[i].hw_if;
-      hw_text = (char *) hw_version_text[i].hw_text;
-      return hw_version_text[i].text;
+  int last = 0;
+  for (int t = 0; t < 1000 / HW_ADC_SAMPLES; t++) {
+    int sum = 0;
+    for (int i = 0; i < HW_ADC_SAMPLES; i++) {
+      sum += adc1_single_read(0);
+      chThdSleepMilliseconds(1);
+    }
+    int change = sum - last;
+    last = sum;
+    hw_version_adc = (sum + HW_ADC_SAMPLES / 2) / HW_ADC_SAMPLES;
+    if (change < -HW_ADC_SAMPLES || change > HW_ADC_SAMPLES)
+      continue;                                             // not stable yet
+    for (size_t i = 0; i < MAX_VERSION_TEXT; i++) {
+      const version_t *v = &hw_version_text[i];
+      if (v->min_adc <= hw_version_adc && hw_version_adc <= v->max_adc) {
+        hwid = v->hwid;
+        hw_if = v->hw_if;
+        hw_text = v->hw_text;
+        hw_version = v->text;
+        return;
+      }
     }
   }
-  hwid = 0;
-  hw_if = 0;
-  return "Unknown";
 }
 #else
 const char *hw_text = "ZS304";
@@ -2694,7 +2706,7 @@ VNA_SHELL_FUNCTION(cmd_version)
   (void)argc;
   (void)argv;
 #ifdef TINYSA4
-  shell_printf("%s\r\nHW Version:%s %s\r\n", TINYSA_VERSION, get_hw_version_text(), (max2871?"max2871":""));
+  shell_printf("%s\r\nHW Version:%s %s\r\n", TINYSA_VERSION, hw_version, (max2871?"max2871":""));
 #else
   shell_printf("%s\r\n", TINYSA_VERSION);
 #endif
@@ -3678,7 +3690,7 @@ int main(void)
  * SPI LCD Initialize
  */
 #ifdef TINYSA4
-  (void) get_hw_version_text();     // This sets the hwid, must be before ili9341_init;
+  detect_hw_version();              // This sets the hwid, must be before ili9341_init;
 #endif
   ili9341_init();
   PULSE

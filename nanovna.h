@@ -170,7 +170,9 @@ typedef uint64_t freq_t;
 extern uint16_t hw_if;
 #define DEFAULT_SPUR_OFFSET ((freq_t)(actual_rbw_x10 >= 3000 ? 1500000 : 1000000))
 #define STATIC_DEFAULT_SPUR_OFFSET ((freq_t) 1500000)
-extern char *hw_text;
+extern const char *hw_text;
+extern const char *hw_version;      // set once at start-up, as hwid and hw_if
+extern uint16_t hw_version_adc;
 
 #define MAX_LOW_OUTPUT_FREQ ((freq_t)1130000000)
 #define HIGH_MIN_FREQ_MHZ   136// 825
@@ -312,7 +314,6 @@ int shell_printf(const char *fmt, ...);
 void shell_run_pending(bool ui_wait);   // run a console command in the sweep thread
 int usage_printf(const char *fmt, ...);
 void clear_backup(void);
-const char *get_hw_version_text(void);
 
 #ifdef __REMOTE_DESKTOP__
 extern uint8_t remote_mouse_down;

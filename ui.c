@@ -730,9 +730,6 @@ touch_position(int *x, int *y)
   *x = tx;
   *y = ty;
 }
-#ifdef TINYSA4
-extern const char *get_hw_version_text(void);
-#endif
 
 void
 show_version(void)
@@ -767,7 +764,7 @@ show_version(void)
     ili9341_drawstring_7x13(info_about[i++], x, y+=bFONT_STR_HEIGHT+2-5);
   }
   lcd_set_font(FONT_NORMAL);
-  lcd_printf(x, y+=bFONT_STR_HEIGHT, "HW Version:%s (%d) %s", get_hw_version_text(), adc1_single_read(0), (si5351_available?"SI5351":""));
+  lcd_printf(x, y+=bFONT_STR_HEIGHT, "HW Version:%s (%d) %s", hw_version, hw_version_adc, (si5351_available?"SI5351":""));
 
 extern const char *states[];
 #define ENABLE_THREADS_COMMAND
@@ -7109,7 +7106,7 @@ redraw_cal_status:
 
 #ifdef TINYSA4
   y += YSTEP;
-  ili9341_drawstring(&(get_hw_version_text()[3]),x, y);
+  ili9341_drawstring(&hw_version[3], x, y);
 #endif
 
 #ifdef __USE_RTC__
