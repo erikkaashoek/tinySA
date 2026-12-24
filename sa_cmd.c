@@ -586,9 +586,10 @@ VNA_SHELL_FUNCTION(cmd_leveloffset)
     v = my_atof(argv[2]);
     switch (mode){
       case 0: config.low_level_output_offset = v; config.output_is_calibrated = true; break;
-      case 1: config.high_level_output_offset = v; break;
 #ifdef TINYSA4
-      case 19: config.direct_level_output_offset = v; break;
+      case 11: config.direct_level_output_offset = v; break;
+#else
+      case 1: config.high_level_output_offset = v; break;
 #endif
       default: goto usage;
     }
