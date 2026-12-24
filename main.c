@@ -3755,9 +3755,6 @@ int main(void)
   set_freq_boundaries();        // In case harmonic_start was set
   SI4463_apply_ircal();         // the Si4468 was set up before the config was read
 #endif
-  config.cor_am = 0;        // Should be removed from config
-  config.cor_nfm = 0;
-  config.cor_wfm = 0;
   ili9341_flip(config.flip);
 
   if (reset_state || caldata_recall(0) == -1) {

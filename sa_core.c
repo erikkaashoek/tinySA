@@ -1745,8 +1745,7 @@ float set_actual_power(float target_level)              // Set peak level to kno
     else
       config.low_level_offset += offset_correction;
   }
-  dirty = true;
-  config_save();
+  dirty = true;                             // not saved here: a failed LEVEL CAL must not leave a half-done one in flash
   return offset_correction;
   // dirty = true;             // No HW update required, only status panel refresh
 }
@@ -7725,9 +7724,6 @@ quit:
     if (setting.test_argument == 0) ili9341_clear_screen();
 #ifdef TINYSA4
     config_recall();
-    config.cor_am = 0;
-    config.cor_nfm = 0;
-    config.cor_wfm = 0;
 #endif
     in_selftest = false;
     ignore_stored = false;
@@ -8442,6 +8438,7 @@ void calibrate_harmonic(void)
   ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
   ili9341_drawstring_7x13("Calibration complete", 40, 200);
   quit:
+  config_recall();                          // a failed calibration changes nothing, a good one was just saved
   config.ultra = old_ultra;
   ili9341_drawstring_7x13("Touch screen to continue", 40, 220);
   wait_user();
@@ -8896,8 +8893,15 @@ low_level:
   ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
   ili9341_drawstring_7x13("Calibration complete", 40, CAL_MSG_Y + 20);
 quit:
+  in_calibration = false;
+  config_recall();                          // a failed calibration changes nothing, a good one was just saved
 #ifdef TINYSA4
   config.ultra = old_ultra;
+  ADF4351_recalculate_PFDRFout();           // the LO with FREQ CORR again
+  SI4463_apply_ircal();
+  nominal_offset_if1 = 0;                   // these depend on IF1 and the filter curve
+  dynamic_spur_IF = 0;
+  spur_pass2_IF = 0;
 #endif
   ili9341_drawstring_7x13("Touch screen to continue", 40, CAL_MSG_Y + 40);
   wait_user();
