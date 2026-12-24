@@ -1088,6 +1088,7 @@ void markers_reset(void);
 #define REDRAW_TRIGGER    (1<<6)
 #define REDRAW_INBETWEEN  (1<<7)
 extern  uint16_t redraw_request;
+extern volatile uint8_t settings_changed;   // a console command changed settings: the sweep thread updates the screen
 
 /*
  * ili9341.c

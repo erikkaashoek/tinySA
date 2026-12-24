@@ -112,6 +112,7 @@ static bool shell_check_connect(void);
 uint8_t sweep_mode = SWEEP_ENABLE;
 uint16_t sweep_once_count = 1;
 uint16_t redraw_request = 0; // contains REDRAW_XXX flags
+volatile uint8_t settings_changed = false;
 // Version text, displayed in Config->Version menu, also send by info command
 const char * const info_about[]={
   BOARD_NAME,
@@ -167,7 +168,7 @@ bool has_esd = false;
 // Run the console command the shell thread handed over. Always in the sweep thread, so a command
 // never uses the LCD at the same time as the screen (two threads on the SPI DMA hang the tinySA).
 // ui_wait: called from a loop that waits for the user (keypad, version screen, "touch to continue"),
-// there only a CMD_RUN_IN_UI command (capture) runs, the others wait for the sweep loop.
+// there only a CMD_RUN_IN_UI command (capture, text) runs, the others wait for the sweep loop.
 void shell_run_pending(bool ui_wait)
 {
   chSysLock();
@@ -203,12 +204,15 @@ void shell_run_pending(bool ui_wait)
       chSysUnlock();
     }
 
-    if (dirty && !ui_wait) {      // not over the screen that waits
-      if (MODE_OUTPUT(setting.mode))
-        draw_menu();    // update screen if in output mode and dirty
-      else
-        redraw_request |= REDRAW_CAL_STATUS | REDRAW_AREA | REDRAW_FREQUENCY;
-    }
+    if (dirty)
+      settings_changed = true;
+  }
+  if (settings_changed && !ui_wait) {       // not over the screen that waits
+    settings_changed = false;
+    if (MODE_OUTPUT(setting.mode))
+      draw_menu();                          // the output mode screen is a menu
+    else
+      redraw_request |= REDRAW_CAL_STATUS | REDRAW_AREA | REDRAW_FREQUENCY;
   }
 }
 
@@ -1023,7 +1027,7 @@ VNA_SHELL_FUNCTION(cmd_text)
   uistat.value = my_atof(kp_buf);
   uistat.freq_value = my_atoui(kp_buf);
   set_numeric_value();
-  remote_text = true;
+  remote_text = keypad_open;            // close the open keypad, not the next one
   ui_mode_normal();
 }
 
@@ -2843,8 +2847,8 @@ static const VNAShellCommand commands[] =
 #ifdef __NOISE_FIGURE__
     {"nf",          cmd_nf,            CMD_RUN_IN_LOAD},
 #endif
-    {"saveconfig"  , cmd_saveconfig  , CMD_RUN_IN_LOAD},
-    {"clearconfig" , cmd_clearconfig , CMD_RUN_IN_LOAD},
+    {"saveconfig"  , cmd_saveconfig  , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
+    {"clearconfig" , cmd_clearconfig , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"data"        , cmd_data        , CMD_WAIT_MUTEX},
 #ifdef ENABLED_DUMP
     {"dump"        , cmd_dump        , 0},
@@ -2871,8 +2875,8 @@ static const VNAShellCommand commands[] =
     {"waitscan"    , cmd_waitscan    , CMD_RUN_IN_LOAD},                                 // This lets the sweep continue
     {"repeat"      , cmd_repeat      , CMD_RUN_IN_LOAD},
     {"status"      , cmd_status      , CMD_RUN_IN_LOAD},
-    {"caloutput"   , cmd_caloutput   , CMD_RUN_IN_LOAD},
-    {"save"        , cmd_save        , CMD_RUN_IN_LOAD},
+    {"caloutput"   , cmd_caloutput   , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
+    {"save"        , cmd_save        , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"recall"      , cmd_recall      , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"trace"       , cmd_trace       , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"trigger"     , cmd_trigger     , CMD_RUN_IN_LOAD},
@@ -2908,10 +2912,10 @@ static const VNAShellCommand commands[] =
 #endif
     { "if", cmd_if,    CMD_RUN_IN_LOAD },
 #ifdef TINYSA4
-    { "if1", cmd_if1,    CMD_RUN_IN_LOAD },
+    { "if1", cmd_if1,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
     { "ircal", cmd_ircal,    CMD_WAIT_MUTEX },
-    { "lna2", cmd_lna2,    CMD_RUN_IN_LOAD },
-    { "agc", cmd_agc,    CMD_RUN_IN_LOAD },
+    { "lna2", cmd_lna2,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
+    { "agc", cmd_agc,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 #endif
     { "actual_freq", cmd_actual_freq, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 #ifdef TINYSA4
@@ -2937,7 +2941,7 @@ static const VNAShellCommand commands[] =
     { "ultra", cmd_ultra,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 //    { "ultra_start", cmd_ultra_start, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 #endif
-    { "load", cmd_load,   CMD_RUN_IN_LOAD },
+    { "load", cmd_load,   CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
     { "ext_gain", cmd_ext_gain, CMD_RUN_IN_LOAD},
     { "output", cmd_output,    CMD_RUN_IN_LOAD },
     { "deviceid", cmd_deviceid,    CMD_RUN_IN_LOAD },
@@ -2949,7 +2953,7 @@ static const VNAShellCommand commands[] =
     { "correction", cmd_correction,   CMD_RUN_IN_LOAD },
     { "calc", cmd_calc, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     { "menu", cmd_menu, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD | CMD_UI_ON },
-    { "text", cmd_text, CMD_RUN_IN_LOAD},
+    { "text", cmd_text, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD | CMD_RUN_IN_UI},
     { "remark", cmd_remark, CMD_RUN_IN_LOAD },
 #ifdef ENABLE_SD_CARD_CMD
     { "sd_list",   cmd_sd_list,   CMD_WAIT_MUTEX },
@@ -3303,7 +3307,7 @@ static void VNAShell_executeLine(char *line)
     }
 #endif
     // The sweep thread stays in an open keypad until it closes: answer at once instead of a 20 s timeout.
-    // A CMD_RUN_IN_UI command (capture) runs there in shell_run_pending().
+    // A CMD_RUN_IN_UI command (capture, text) runs there in shell_run_pending().
     if ((cmd_flag & (CMD_WAIT_MUTEX | CMD_RUN_IN_UI)) == CMD_WAIT_MUTEX && keypad_open) {
       shell_printf("keypad active" VNA_SHELL_NEWLINE_STR VNA_SHELL_PROMPT_STR);
       return;
@@ -3341,21 +3345,19 @@ static void VNAShell_executeLine(char *line)
       operation_requested = false; // otherwise commands  will be aborted
       scp->sc_function(shell_nargs - 1, &shell_args[1]);
       shell_printf(VNA_SHELL_PROMPT_STR);
+      if (dirty)
+        settings_changed = true;
 #ifdef __USE_USB_MSC__
-      if (dirty && !msc_disk_mode) {
+      if (settings_changed && !msc_disk_mode) {
 #else
-      if (dirty) {
+      if (settings_changed) {
 #endif
         chSysLock();
         operation_requested |= OP_CONSOLE;  // ensure output is updated: stop the sweep, not a lever event
-        chSysUnlock();
-        if (MODE_OUTPUT(setting.mode))
-          draw_menu();    // update screen if in output mode and dirty
-        else
-          redraw_request |= REDRAW_CAL_STATUS | REDRAW_AREA | REDRAW_FREQUENCY;
+        chSysUnlock();                      // shell_run_pending() draws: never in this thread
       }
 #ifdef __USE_USB_MSC__
-      shell_direct_cmd = false;     // after draw_menu(), which uses SPI1
+      shell_direct_cmd = false;
 #endif
     }
     return;

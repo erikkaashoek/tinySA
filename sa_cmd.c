@@ -127,9 +127,7 @@ VNA_SHELL_FUNCTION(cmd_modulation )
       if (v < 0)
         goto usage;
       config.wfm_1khz_harmonic = (v ? 100 : 0);
-      dirty = true;                             // the modulation table is rebuilt
-      if (MODE_OUTPUT(setting.mode) && !msc_disk_mode)
-        draw_menu();                            // the button shows the state
+      dirty = true;                             // the modulation table is rebuilt, the button shows the state
     }
   }
 #endif
@@ -149,8 +147,8 @@ VNA_SHELL_FUNCTION(cmd_modulation )
 #endif
     }
 #ifdef __BURST__
-    if (m >= 7 && MODE_OUTPUT(setting.mode) && !msc_disk_mode)
-      draw_menu();                                          // burst settings do not set dirty: update the MOD button
+    if (m >= 7)
+      settings_changed = true;                              // burst settings do not set dirty: update the MOD button
 #endif
 #else
     set_modulation_frequency(a);
