@@ -3337,12 +3337,24 @@ static int32_t bpf_curve_reach(freq_t nominal, int dir)
   return s;
 }
 
+static freq_t spur_pass2_IF = 0;                    // nominal IF the cached shift holds for, 0 = recompute
+
 // IF shift of the spur removal second pass: on a calibrated unit as far as the filter curve allows, else the 450 kHz
 // that is safe for any filter offset within +-0.5 MHz. A shift of one RBW left the strong lines in place at 30k-300k
 // (bench 2026-11-18): the RBW filter attenuates too little at one RBW off.
-static int32_t spur_pass2_shift(void)
+// Not spur_shift_max: below 110 kHz RBW the ZS405 receives at spur_IF, that one is for setting.frequency_IF.
+static int32_t spur_pass2_shift(freq_t nominal)
 {
-  return (bpf_curve_valid() ? spur_shift_max : SPUR_SHIFT_DEFAULT);
+  static int32_t shift;
+  if (!bpf_curve_valid())
+    return SPUR_SHIFT_DEFAULT;
+  if (spur_pass2_IF != nominal) {
+    spur_pass2_IF = nominal;
+    shift = bpf_curve_reach(nominal, 1);
+    if (shift < SPUR_SHIFT_DEFAULT)
+      shift = SPUR_SHIFT_DEFAULT;
+  }
+  return shift;
 }
 enum { SPUR_A4, SPUR_C3M, SPUR_C3P, SPUR_B2, SPUR_A3, SPUR_B5, SPUR_FAMILIES };   // 266.95, 355.78, 356.10, 533.91, 712.50, 1603.60 MHz
 static uint32_t spur_family_freq[SPUR_FAMILIES];
@@ -4553,7 +4565,7 @@ again:                                                              // Spur redu
             {
               if ((debug_avoid && debug_avoid_second) || spur_second_pass) {
 #ifdef TINYSA4
-                local_IF += spur_pass2_shift();    // second pass at a shifted IF, inside the filter
+                local_IF += spur_pass2_shift(local_IF);    // second pass at a shifted IF, inside the filter
                 LO_spur_shifted = true;
                 LO_shifting = true;
               } else {
