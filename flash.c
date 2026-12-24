@@ -24,7 +24,7 @@
 #include "usbcfg.h"
 static int flash_wait_for_last_operation(void)
 {
-  while (FLASH->SR == FLASH_SR_BSY) {
+  while (FLASH->SR & FLASH_SR_BSY) {        // other status bits may be set too
     //WWDG->CR = WWDG_CR_T;
   }
   return FLASH->SR;
