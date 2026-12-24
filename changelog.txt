@@ -1,5 +1,6 @@
-V1.4390 2026-12-24 For all tinySA models
+V1.4393 2026-12-24 For all tinySA models
 - Console: "scan" and "scanraw" now measure the requested frequencies when the tinySA is in zero span. They measured every point at the start frequency, so a PC program got a wrong spectrum
+- LEVEL CAL now stops with "Signal level incorrect" when a 30 MHz signal from another source is connected instead of CAL. It completed, and levels above 2.4 GHz could then be up to 10 dB wrong (Ultra only)
 - A LEVEL CAL that fails no longer changes the calibration: the previous one stays in use. It left a partly new calibration behind
 - FREQ CORR stays in use after a LEVEL CAL, it was ignored until the next restart. LEVEL CAL now also uses the right levels above 2.4 GHz when FREQ CORR is set, they were 1 to 2 dB off at 5000 ppb: rerun LEVEL CAL once if you use FREQ CORR (Ultra only)
 - ZS405: with SPUR REMOVAL on and an RBW of 100 kHz or less, levels could read low on some units
