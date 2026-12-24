@@ -8608,6 +8608,7 @@ void calibrate(void)
 //  setting.frequency_IF = config.frequency_IF1;    // set in selftest
   setting.test_argument = -7;
   selftest(0);
+  config.setting_frequency_30mhz = 3000000000;    // selftest() reloaded the config: without FREQ CORR again, as the LO
   int if_error = peakFreq - 30000000;
   if (if_error > -2000000 && if_error < 2000000) {
     config.frequency_IF1 += if_error;
