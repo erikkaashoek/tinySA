@@ -8369,7 +8369,7 @@ num_keypad_click(int c, int kp_index)
     return KP_DONE;
   } else if (c <= 9 && kp_index < NUMINPUT_LEN) {
     kp_buf[kp_index++] = '0' + c;
-  } else if (c>=KP_0) {
+  } else if (c>=KP_0 && kp_index <= NUMINPUT_LEN - 3) {     // adds up to 3 characters
     kp_buf[kp_index++] = keypad_scale_text[c-KP_0][0];
     if (c >=KP_10)
       kp_buf[kp_index++] = '0';
