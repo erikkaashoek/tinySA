@@ -997,11 +997,13 @@ VNA_SHELL_FUNCTION(cmd_dump)
 #endif
 
 uint8_t in_menu_command;
+uint8_t menu_keypad;                // set by ui.c: the menu command selected a keypad, for the next text command
 
 VNA_SHELL_FUNCTION(cmd_menu)
 {
   ui_mode_normal();
   menu_current_level = 0;
+  menu_keypad = false;
   if (argc == 0) {
     return;
   }
@@ -1021,8 +1023,11 @@ uint8_t remote_text = false;
 uint8_t keypad_open = false;        // set by ui.c while the sweep thread waits for keypad input
 VNA_SHELL_FUNCTION(cmd_text)
 {
-  if (argc!= 1)
+  if (argc != 1 || !(keypad_open || menu_keypad)) {     // keypad_mode is still the last keypad that was used
+    usage_printf("text {value} for the open keypad\r\n");
     return;
+  }
+  menu_keypad = false;
   ui_set_keypad_text(argv[0]);
   uistat.value = my_atof(kp_buf);
   uistat.freq_value = my_atoui(kp_buf);

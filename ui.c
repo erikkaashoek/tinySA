@@ -4218,6 +4218,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_brightness_acb)
   ili9341_fill(LCD_WIDTH/2-12*bFONT_WIDTH, LCD_HEIGHT/2-20, 23*bFONT_WIDTH, 40);
   lcd_printf(LCD_WIDTH/2-8*bFONT_WIDTH, LCD_HEIGHT/2-13, "BRIGHTNESS %3d%% ", value);
   lcd_printf(LCD_WIDTH/2-11*bFONT_WIDTH, LCD_HEIGHT/2+2, S_LARROW " USE LEVELER BUTTON " S_RARROW);
+  touch_wait_release();                 // the touch that opened it
   while (TRUE) {
     uint16_t status = btn_check();
     if (status & (EVT_UP|EVT_DOWN)) {
@@ -4231,7 +4232,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_brightness_acb)
         chThdSleepMilliseconds(100);
       } while ((status = btn_wait_release()) != 0);
     }
-    if (status == EVT_BUTTON_SINGLE_CLICK)
+    if (status == EVT_BUTTON_SINGLE_CLICK || touch_check() == EVT_TOUCH_PRESSED)
       break;
   }
   config._brightness = (uint8_t)value;
@@ -5558,7 +5559,7 @@ static const menuitem_t menu_measure[] = {
 #ifdef TINYSA4
 static const menuitem_t menu_calibrate_harmonic[] =
 {
- { MT_FORM | MT_TITLE,      1, "Connect %sHz at -50 to -10dBm",  menu_calibrate_harmonic_acb},      // Titles can have advanced callback for title format
+ { MT_FORM | MT_TITLE,      1, "Connect %sHz, -50 to -10dBm",  menu_calibrate_harmonic_acb},        // Titles can have advanced callback for title format, 31 characters fit
 // { MT_FORM | MT_TITLE,      0, "Connect 5.34GHz at -50 to -10dBm",  NULL},
 #ifdef TINYSA4
   { MT_FORM | MT_CALLBACK,   3, "CALIBRATE",        menu_calibrate_cb},
@@ -8082,9 +8083,15 @@ ui_mode_menu(void)
   redraw_request|=REDRAW_BATTERY|REDRAW_CAL_STATUS;
 }
 
+extern uint8_t in_menu_command;     // main.c: the menu and text console commands
+extern uint8_t menu_keypad;
+extern uint8_t remote_text;
+extern uint8_t keypad_open;
+
 static void
 ui_mode_keypad(int _keypad_mode)
 {
+  menu_keypad = in_menu_command;
   if (ui_mode == UI_KEYPAD && keypad_mode == _keypad_mode )
     return;
 
@@ -8483,10 +8490,6 @@ keypad_apply_touch(void)
   }
   return -1;
 }
-
-extern uint8_t in_menu_command;
-extern uint8_t remote_text;
-extern uint8_t keypad_open;
 
 static void
 ui_process_keypad(void)
