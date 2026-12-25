@@ -57,9 +57,12 @@ class Dg992:
             self.write(":S:MOD:TYP FM", ":S:FM:SOUR INT", ":S:FM:INT:FUNC SIN", ":S:FM:INT:FREQ %g" % s["freq"],
                        ":S:FM %g" % s["deviation"], ":S:MOD ON")
         elif kind == "burst":
-            self.write(":S:BURS ON", ":S:BURS:MODE TRIG", ":S:BURS:INT:PER %g" % s["period"],
-                       ":S:BURS:NCYC %d" % round(s["ontime"] * self.f))     # it takes these only when it is on
+            self.write(":S:BURS ON", ":S:BURS:MODE TRIG",       # it takes the rest only when it is on
+                       ":S:BURS:NCYC 1",                        # a longer burst from before limits the period
+                       ":S:BURS:INT:PER %g" % s["period"], ":S:BURS:NCYC %d" % round(s["ontime"] * self.f))
             assert self.v.query(":SOUR%d:BURS:TRIG:SOUR?" % self.n).strip() == "INT"
+            period = float(self.v.query(":SOUR%d:BURS:INT:PER?" % self.n))
+            assert s["ontime"] >= s["period"] or abs(period / s["period"] - 1) < 0.001, period
         else:
             assert kind == "off", kind
         self.mod = kind

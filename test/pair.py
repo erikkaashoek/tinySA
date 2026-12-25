@@ -418,7 +418,8 @@ class Pair:
         res = self.measure_all([
             ("harmonic", "harmonic %dM" % f, {}, (), ()),
             ("snr", "snr %dM 100k" % f, {"SNR": (50, 75) if ultra else (30, 60)}, (), ()),
-            ("phase_noise", "phase_noise %dM 10k" % f, {}, (), ()),
+            # at -30 dBm the automatic attenuation is 0 or 8 dB by chance, and at 0 dB the carrier reads 5 dB low
+            ("phase_noise", "phase_noise %dM 10k" % f, {}, (), (), "attenuate 10"),
             ("channel_power", "channel_power %dM 1M" % f, {"POWER": (p - 1.5, p + 1.5)}, (), ()),
             ("3db_width", "3db_width", {"WIDTH": (6000, 14000)}, (), (near, "rbw 10")),
             ("occupied_width", "occupied_width -20", {"WIDTH": (10000, 30000)}, (), (near, "rbw 10")),
