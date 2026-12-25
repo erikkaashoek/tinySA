@@ -33,6 +33,7 @@ import numpy as np
 import serial
 from PIL import Image
 
+import screentext
 from tinysa import Timeout, TinySA
 
 M = 1000000
@@ -89,7 +90,13 @@ class Run:
 
     def stored(self):
         """The settings in the config: LOAD DEFAULTS does not touch them, so this script must not change them."""
-        return {c: re.sub(r", active .*", "", self.u.cmd(c)) for c in self.CONFIG}   # ircal active: new at every start
+        res = {c: re.sub(r", active .*", "", self.u.cmd(c)) for c in self.CONFIG}   # ircal active: new at every start
+        if self.ultra:                              # no command shows ULTRASTART, the status panel does
+            self.u.cmd("menu")
+            time.sleep(0.5)
+            panel = screentext.read(self.u.capture()[:, :60], 0, 280)
+            res["ULTRASTART"] = " ".join(re.findall(r"Ultra: *\S*", " ".join(panel))) or "auto"
+        return res
 
     def end(self):
         if self.left:
@@ -113,11 +120,26 @@ class Run:
         h, w = px.shape[:2]
         return px[h // 4 - h // 16, 6:w // 5].mean() > 180
 
+    def item(self, item, count):
+        """Touch a button of an open menu that opens another menu or a keypad, until it did: one missed touch in the
+        INTERNALS and the next one changes a setting, ULTRASTART is where the next menu has DEBUG FREQ."""
+        def column():
+            return self.u.capture()[:, -80:].astype(int)
+        before = column()
+        for _ in range(3):
+            self.u.menu_item(item, count)
+            if (np.abs(column() - before) > 60).any(axis=2).sum() > 200:
+                return
+        raise RuntimeError("button %d of %d opens nothing" % (item, count))
+
     def internals(self):
         """CONFIG > MORE > EXPERT CONFIG > INTERNALS, with its access code when it asks for it."""
+        if self.keypad_open():                      # the code must not go into another keypad
+            self.u.keypad_back()
         self.u.cmd("menu 10 9 9")
         time.sleep(0.4)
-        self.u.menu_item(12, 13)
+        assert not self.keypad_open(), "a keypad where the EXPERT CONFIG menu must be"
+        self.item(12, 13)
         if self.keypad_open():
             self.u.cmd("text 5432")
             time.sleep(0.6)
@@ -128,8 +150,8 @@ class Run:
             return
         for _ in range(2):
             self.internals()
-            self.u.menu_item(10, 11)            # MORE
-            self.u.menu_item(8, 9)              # MORE
+            self.item(10, 11)                   # MORE
+            self.item(8, 9)                     # MORE
             self.u.menu_item(1, 9)              # DEBUG FREQ
             self.u.raw("pause", timeout=5)
             self.u.sync()
@@ -303,9 +325,9 @@ class Run:
         if self.ultra:
             self.internals()
             shot("menu internals")
-            self.u.menu_item(10, 11)
+            self.item(10, 11)
             shot("menu internals more")
-            self.u.menu_item(8, 9)
+            self.item(8, 9)
             shot("menu internals more more")
             self.u.cmd("menu")
         self.defaults()
