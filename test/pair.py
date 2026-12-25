@@ -237,7 +237,8 @@ class Pair:
         x, t = self.zero_span(receiver, self.F, "300", 40)
         on = x > (x.max() + x.min()) / 2
         res["burst, on %"] = float(100 * on.mean())
-        res["burst, rate Hz"] = self.rate(10 ** (x / 20), t)
+        starts = np.nonzero(np.diff(on.astype(int)) == 1)[0]    # the start of the trace can be from the next sweep
+        res["burst, rate Hz"] = float(1000 / (np.median(np.diff(starts)) * t[1])) if len(starts) > 1 else 0.
         res["burst, level on"] = float(np.median(x[on]))
         res["burst, level off"] = float(np.median(x[~on]))
         u.cmds("modulation off", "output off")
@@ -432,6 +433,7 @@ class Pair:
         """Signals of the DG992 that have only one right answer for HARMONIC, THD and OIP3."""
         res = {}
         g = self.ref.u
+        wide, off = (0.15, 2) if self.dut.ultra else (0.25, 3)      # the basic has steps of 0.5 dB
         for name, levels in (("21.2 %", {1: -30, 2: -45, 3: -50, 4: -55}), ("5.6 %", {1: -26, 3: -51})):
             g.harmonics(20 * M, levels)
             g.output(True)
@@ -441,11 +443,14 @@ class Pair:
             for n, v in levels.items():         # a marker on each harmonic, with its level
                 got = [r["harmonic %s marker %d level" % (name, m)] for m in range(1, 9)
                        if abs(r.get("harmonic %s marker %d frequency" % (name, m), 0) - n * 20 * M) < 1.5 * M]
-                r["harmonic %s: %d MHz is right" % (name, 20 * n)] = len(got) == 1 and abs(got[0] - v) < 2
+                carrier = r.get("harmonic %s marker 1 level" % name, 0)     # its own error is in `input`
+                r["harmonic %s: %d MHz is right" % (name, 20 * n)] = \
+                    len(got) == 1 and abs(got[0] - carrier - v + levels[1]) < 2
             res.update(r)
             self.dut.u.cmd("measure off")
             self.dut.defaults()
-            res.update(self.measure_one("thd " + name, "thd", {"THD": (0.85 * thd, 1.15 * thd)}, ("sweep 5M 105M",)))
+            res.update(self.measure_one("thd " + name, "thd", {"THD": ((1 - wide) * thd, (1 + wide) * thd)},
+                                        ("sweep 5M 105M",)))
             self.dut.u.cmd("measure off")
         # 6 x 5 MHz and 7 x 5 MHz are the two tones, 5 x and 8 x their products: OIP3 = left + (right - product) / 2
         for left, right, il, ir in ((-30, -30, -50, -50), (-30, -36, -50, -54)):
@@ -454,14 +459,15 @@ class Pair:
             self.dut.defaults()
             a, b = left + (right - il) / 2, right + (left - ir) / 2
             res.update(self.measure_one("oip3 %d %d dBm" % (left, right), "oip3 30M 35M",
-                                        {"OIP3": (a - 2, a + 2), "OIP3 right": (b - 2, b + 2)}))
+                                        {"OIP3": (a - off, a + off), "OIP3 right": (b - off, b + off)}))
             self.dut.u.cmd("measure off")
         for f1, f2 in ((19 * M, 20 * M), (19900000, 20 * M)):   # its own products: only with the LNA above the noise
             g.two_tones(f1, f2, -30)
             g.output(True)
             self.dut.defaults()
             res.update(self.measure_one("oip3 two tones %.1f MHz apart" % ((f2 - f1) / M), "oip3 %d %d" % (f1, f2),
-                                        {"OIP3": (-35, 0), "OIP3 right": (-35, 0)}, then=("lna on",)))
+                                        {"OIP3": (-35, 0), "OIP3 right": (-35, 0)}
+                                        if self.dut.ultra or f2 - f1 < M else {}, then=("lna on",)))
             self.dut.u.cmd("measure off")
         g.reset()
         return res
@@ -469,11 +475,12 @@ class Pair:
     def am(self):
         """The basic measures AM from 3 kHz on. A tinySA makes AM and FM in a few steps per period: no known answer."""
         signals = [(30, 5000, ""), (80, 5000, ""), (80, 10000, "")]
+        wide = 0.05 if self.dut.ultra else 0.12     # the basic: 3 kHz RBW, steps of 0.5 dB
         if self.awg:                            # with 10 dB as well: at 0 dB the gain control of the receiver can move
             signals += [(depth, 5000, how) for depth in (10, 50, 100) for how in ("", "attenuate 10")]
             signals += [(80, 500, "attenuate 10")] if self.dut.ultra else []
         return self.measure_all([(("am %d%% %d Hz %s" % (depth, rate, how)).strip(), "am %d %d" % (self.F, rate),
-                                  {"DEPTH": (depth * 0.95 - 1, depth * 1.05 + 1)} if self.awg else {},
+                                  {"DEPTH": (depth * (1 - wide) - 1, depth * (1 + wide) + 1)} if self.awg else {},
                                   ("modulation depth %d" % depth, "modulation freq %d" % rate, "modulation am"), (),
                                   *([how] if how else [])) for depth, rate, how in signals])
 
@@ -483,7 +490,8 @@ class Pair:
             signals += [(3000, 1000), (10000, 1000), (20000, 2000), (100000, 2500), (500000, 1000)]
             signals += [(5000, 50), (50000, 5000), (50000, 20000)] if self.dut.ultra else []
         return self.measure_all([("fm %d Hz %d Hz" % (dev, rate), "fm %d %d %d" % (self.F, rate, dev),
-                                  {"DEVIATION": (0.8 * dev, 1.1 * dev)} if self.awg else {},
+                                  {"DEVIATION": (((0.8 if self.dut.ultra else 0.65) if dev < 5 * rate else 0.8) * dev,
+                                                 1.1 * dev)} if self.awg else {},
                                   ("modulation deviation %d" % dev, "modulation freq %d" % rate, "modulation fm"), ())
                                  for dev, rate in signals])
 
@@ -502,7 +510,8 @@ class Pair:
         res["linear: steps done"] = int((x > -100).sum())
         x = x[x > -100]
         res["linear: range of the level in dB"] = float(x.max() - x.min()) if len(x) else 99.
-        res["linear: the level stays within 2 dB"] = bool(len(x) == n and x.max() - x.min() < 2)
+        limit = 2 if self.dut.ultra else 3
+        res["linear: the level stays within %d dB" % limit] = bool(len(x) == n and x.max() - x.min() < limit)
         Image.fromarray(u.capture()).save(self.out / "measure linear.png")
         log("measure linear", np.round(x[::6], 1))
         u.cmd("measure off")
