@@ -3960,6 +3960,7 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
   if (i == 0 && (dirty || setting.frequency_step != setup_frequency_step)) {
     const bool hw = dirty;
     if (hw) {
+    dirty = false;                                                          // first: a console command during the setup sets it again
 #ifdef __ADF4351__
     clear_frequency_cache();
 #endif
@@ -3976,7 +3977,6 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
     prev_output_level_dBm = MIN_RSSI_VALUE;                     // clear cached level setting
     for (int t=0;t<TRACES_MAX;t++)
       setting.scan_after_dirty[t] = 0;
-    dirty = false;
     sweep_elapsed = chVTGetSystemTimeX();                              // for measuring accumulated time
     }
     // The RBW (auto RBW, sub-steps), the step delay and the RSSI correction of the RBW depend on the step
