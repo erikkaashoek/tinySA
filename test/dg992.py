@@ -68,6 +68,7 @@ class Dg992:
         self.mod = kind
 
     def output(self, on):
+        assert not on or self.mod != "am" or self.level >= -53, "no AM below -53 dBm: at -56 dBm the depth is about 5 %"
         self.write(":O ON" if on else ":O OFF")
         self.on = on
 
