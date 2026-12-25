@@ -3278,8 +3278,10 @@ static UI_FUNCTION_ADV_CALLBACK(menu_measure_acb)
       span = uistat.value;
 #ifdef TINYSA4
       if (span < 500 || span > 10000)
-        goto no_measurement;
+#else
+      if (span < 3000 || span > 10000)
 #endif
+        goto no_measurement;
 #ifdef TINYSA4
       set_RBW((span * 5 / 50) / 100);
 #endif
