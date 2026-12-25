@@ -3255,7 +3255,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_measure_acb)
       for (int i = 1; i< 3; i++) {
         markers[i].enabled = M_ENABLED;
 #ifdef TINYSA4
-        markers[i].mtype = M_DELTA| M_TRACKING;
+        markers[i].mtype = M_DELTA;
 #else
 //        markers[i].mtype = M_DELTA;// | M_TRACKING;
 #endif

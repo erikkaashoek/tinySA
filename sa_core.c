@@ -6325,6 +6325,8 @@ static volatile int dummy;
       target_level += PURE_TO_float(get_frequency_correction(min_target_freq));
     if (setting.extra_lna)
       target_level = LNA_AUTO_TARGET_LEVEL;
+    if (setting.measurement == M_AM)  // a varying level must stay below the range where the AGC of the receiver works
+      target_level = -50;
 #endif
     int actual_max_level = (peakIndex == 0 ? -100 :(int) (measured[peakTrace][peakIndex] - get_attenuation()) ) + setting.external_gain; // If no max found reduce attenuation
     if (actual_max_level < target_level && setting.attenuate_x2 > 0) {
@@ -6473,18 +6475,12 @@ static volatile int dummy;
       markers[i].enabled = search_maximum(i, getFrequency(markers[0].index)*(i+1), (i+1)*H_SPACING);
 #ifdef TINYSA4
   } else if (setting.measurement == M_AM  && markers[0].index > 10) { // ----------AM measurement
-    int l = markers[1].index;
-    int r = markers[2].index;
-    if (r < l) {
-      l = markers[2].index;
-      r = markers[1].index;
-      markers[1].index = l;
-      markers[2].index = r;
+    // The sidebands are one modulation frequency from the carrier, the span is 5 times that
+    int d = sweep_points / 5;
+    if (markers[0].index >= d && markers[0].index + d < sweep_points) {
+      set_marker_index(1, markers[0].index - d);
+      set_marker_index(2, markers[0].index + d);
     }
-    freq_t lf = getFrequency(l);
-    freq_t rf = getFrequency(r);
-    markers[1].frequency = lf;
-    markers[2].frequency = rf;
 #endif
   } else if (setting.measurement == M_OIP3  && markers[0].index > 10 && markers[1].index > 10) { // ----------IOP measurement
     int l = markers[0].index;
