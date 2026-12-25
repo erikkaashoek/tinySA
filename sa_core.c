@@ -775,6 +775,12 @@ void reset_settings(int m)
   setting.trigger = T_AUTO;
   setting.trigger_direction = T_UP;
   setting.trigger_mode = T_MID;
+#ifdef __BEEP__
+  setting.trigger_beep = false;
+#endif
+#ifdef __LISTEN__
+  setting.listen = false;             // no sweep while it is on
+#endif
   setting.fast_speedup = 0;
   setting.faster_speedup = 0;
     setting.trigger_level = MIN_RSSI_VALUE;
