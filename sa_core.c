@@ -4338,6 +4338,7 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
           modulation_table += 2;
         current_fm_modulation = (int *)fm_modulation[modulation_table];
         f -= fm_modulation_offset[modulation_table];           // Shift output frequency
+        real_old_freq[SI4432_LO] = 0;                          // set_freq() moves up, whatever the last frequency was
       }
 #endif
     }
