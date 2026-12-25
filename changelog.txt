@@ -1,4 +1,10 @@
-V1.4393 2026-12-24 For all tinySA models
+V1.4404 2026-12-25 For all tinySA models
+- MEASURE > AM now shows the right modulation depth for strong signals. Above about -45 dBm 30 % could show as 40 %, 100 % as 167 %, or no depth was shown (Ultra only)
+- MEASURE > AM no longer accepts a modulation frequency below 3 kHz or above 10 kHz: the tinySA basic cannot measure these and showed a wrong depth (tinySA basic only)
+- MEASURE > CHANNEL POWER and SNR: the minus sign of the levels is now on the screen (tinySA basic only)
+- Generator: FM is now on the set frequency after a console scan, it could be 160 or 320 kHz too low (tinySA basic only)
+- Console: a command sent directly after another one is no longer ignored, for example "output off" after "level" left the output on (tinySA basic only)
+- PRESET > LOAD DEFAULTS now also switches LISTEN and the BEEP of the trigger off. With LISTEN on the tinySA does not sweep, so it seemed to hang
 - Console: "scan" and "scanraw" now measure the requested frequencies when the tinySA is in zero span. They measured every point at the start frequency, so a PC program got a wrong spectrum
 - LEVEL CAL now stops with "Signal level incorrect" when a 30 MHz signal from another source is connected instead of CAL. It completed, and levels above 2.4 GHz could then be up to 10 dB wrong (Ultra only)
 - A LEVEL CAL that fails no longer changes the calibration: the previous one stays in use. It left a partly new calibration behind
