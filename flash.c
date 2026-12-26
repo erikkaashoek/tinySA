@@ -24,7 +24,7 @@
 #include "usbcfg.h"
 static int flash_wait_for_last_operation(void)
 {
-  while (FLASH->SR == FLASH_SR_BSY) {
+  while (FLASH->SR & FLASH_SR_BSY) {        // other status bits may be set too
     //WWDG->CR = WWDG_CR_T;
   }
   return FLASH->SR;
@@ -131,6 +131,9 @@ config_recall(void)
   if (config.wfm_1khz_harmonic > 100)   // v1.4-220 placed it on the old sd_icon_save byte (always >= 0x80)
     config.wfm_1khz_harmonic = 0;
 #endif
+  config.cor_am = 0;        // Should be removed from config
+  config.cor_nfm = 0;
+  config.cor_wfm = 0;
 
   return 0;
 }

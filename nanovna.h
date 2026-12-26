@@ -53,7 +53,8 @@
 #define __ADF4351__
 #define __NEW_SWITCHES__
 #define __ULTRA_OUT__        // Use ADF output over LOW out
-#define __SI5351__
+//#define __SI5351__           // Reference for the LO from a Si5351, its shifting is switched off in ADF4351_Setup()
+//#define __SELFTEST_DEVELOPER__ // selftest 1 (spur search), 2 (attenuator) and 3 (step delay search)
 #endif
 #define __PE4302__
 //#define __SIMULATION__
@@ -169,7 +170,9 @@ typedef uint64_t freq_t;
 extern uint16_t hw_if;
 #define DEFAULT_SPUR_OFFSET ((freq_t)(actual_rbw_x10 >= 3000 ? 1500000 : 1000000))
 #define STATIC_DEFAULT_SPUR_OFFSET ((freq_t) 1500000)
-extern char *hw_text;
+extern const char *hw_text;
+extern const char *hw_version;      // set once at start-up, as hwid and hw_if
+extern uint16_t hw_version_adc;
 
 #define MAX_LOW_OUTPUT_FREQ ((freq_t)1130000000)
 #define HIGH_MIN_FREQ_MHZ   136// 825
@@ -311,7 +314,6 @@ int shell_printf(const char *fmt, ...);
 void shell_run_pending(bool ui_wait);   // run a console command in the sweep thread
 int usage_printf(const char *fmt, ...);
 void clear_backup(void);
-const char *get_hw_version_text(void);
 
 #ifdef __REMOTE_DESKTOP__
 extern uint8_t remote_mouse_down;
@@ -1087,6 +1089,7 @@ void markers_reset(void);
 #define REDRAW_TRIGGER    (1<<6)
 #define REDRAW_INBETWEEN  (1<<7)
 extern  uint16_t redraw_request;
+extern volatile uint8_t settings_changed;   // a console command changed settings: the sweep thread updates the screen
 
 /*
  * ili9341.c

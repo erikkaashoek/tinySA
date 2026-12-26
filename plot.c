@@ -1839,14 +1839,19 @@ static void cell_draw_marker_info(int x0, int y0)
     for (int c=0; c<3;c++) {
       int xpos = 10 + (c)*(WIDTH/3) + CELLOFFSETX - x0;
       int ypos = 1 - y0;
-      cell_printf(xpos, ypos, FONT_b"%4.1fdBm/%3QHz", channel_power[c], bw);
+#ifdef TINYSA4
+#define FONT_CP FONT_b
+#else
+#define FONT_CP FONT_s              // three values next to each other
+#endif
+      cell_printf(xpos, ypos, FONT_CP"%4.1fdBm/%3QHz", channel_power[c], bw);
       ypos = 14 - y0;
       if (setting.measurement==M_CP ) {
         float v = 100.0 * channel_power_watt[c] /(channel_power_watt[0] + channel_power_watt[1] + channel_power_watt[2]);
         if (c == 1)
-          cell_printf(xpos, ypos, FONT_b"%4.1f%%", v );
+          cell_printf(xpos, ypos, FONT_CP"%4.1f%%", v );
         else
-          cell_printf(xpos, ypos, FONT_b"%4.1f%% %4.1fdBc", v, channel_power[c] - channel_power[1] );
+          cell_printf(xpos, ypos, FONT_CP"%4.1f%% %4.1fdBc", v, channel_power[c] - channel_power[1] );
 
 #ifdef __LEVEL_METER__
         if (c == 1)

@@ -109,9 +109,10 @@ uint16_t adc_single_read(uint32_t chsel)
 uint16_t adc1_single_read(uint32_t chsel)
 {
   (void)chsel;
+  static adcsample_t sample[1];     // not samples[]: the touch panel writes that one through ADC2 at any moment
   /* ADC setup */
-  adcConvert(&ADCD1, &adcgrpcfgVersion, samples, 1);
-  return(samples[0]);
+  adcConvert(&ADCD1, &adcgrpcfgVersion, sample, 1);
+  return(sample[0]);
 }
 
 

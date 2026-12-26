@@ -775,6 +775,12 @@ void reset_settings(int m)
   setting.trigger = T_AUTO;
   setting.trigger_direction = T_UP;
   setting.trigger_mode = T_MID;
+#ifdef __BEEP__
+  setting.trigger_beep = false;
+#endif
+#ifdef __LISTEN__
+  setting.listen = false;             // no sweep while it is on
+#endif
   setting.fast_speedup = 0;
   setting.faster_speedup = 0;
     setting.trigger_level = MIN_RSSI_VALUE;
@@ -915,6 +921,8 @@ void set_decay(int d)
   if (setting.frequency_step == 0) {        // decay in ms
     d = (float)d * 500.0 * (float)sweep_points / (float)setting.actual_sweep_time_us;
   }
+  if (d > 254)                              // age[] counts in a byte: a larger value never decays
+    d = 254;
   setting.decay = d;
   dirty = true;
 }
@@ -1745,8 +1753,7 @@ float set_actual_power(float target_level)              // Set peak level to kno
     else
       config.low_level_offset += offset_correction;
   }
-  dirty = true;
-  config_save();
+  dirty = true;                             // not saved here: a failed LEVEL CAL must not leave a half-done one in flash
   return offset_correction;
   // dirty = true;             // No HW update required, only status panel refresh
 }
@@ -3292,14 +3299,16 @@ static  const freq_t static_spur_table_plus[] =     // Valid for IF=977.4MHz
 
 #define STATIC_SPUR_TABLE_SIZE_PLUS sizeof(static_spur_table_plus)/8
 
+#ifdef __SELFTEST_DEVELOPER__
 #define MAX_DYNAMIC_SPUR_TABLE_SIZE 100
-freq_t dynamic_spur_table[MAX_DYNAMIC_SPUR_TABLE_SIZE];       // Frequencies to be calculated
-int dynamic_spur_table_size = 0;
+static freq_t dynamic_spur_table[MAX_DYNAMIC_SPUR_TABLE_SIZE];       // Filled by selftest 1
+static int dynamic_spur_table_size = 0;
+static int always_use_dynamic_table = false;
+#endif
 freq_t dynamic_spur_IF = 0;
 int dynamic_spur_rbw = 0;
-static int always_use_dynamic_table = false;
 
-static  freq_t *spur_table = (freq_t *)static_spur_table;
+const freq_t *spur_table = static_spur_table;
 int spur_table_size = STATIC_SPUR_TABLE_SIZE;
 freq_t spur_IF = static_spur_IF;
 
@@ -3335,12 +3344,24 @@ static int32_t bpf_curve_reach(freq_t nominal, int dir)
   return s;
 }
 
+static freq_t spur_pass2_IF = 0;                    // nominal IF the cached shift holds for, 0 = recompute
+
 // IF shift of the spur removal second pass: on a calibrated unit as far as the filter curve allows, else the 450 kHz
 // that is safe for any filter offset within +-0.5 MHz. A shift of one RBW left the strong lines in place at 30k-300k
 // (bench 2026-11-18): the RBW filter attenuates too little at one RBW off.
-static int32_t spur_pass2_shift(void)
+// Not spur_shift_max: below 110 kHz RBW the ZS405 receives at spur_IF, that one is for setting.frequency_IF.
+static int32_t spur_pass2_shift(freq_t nominal)
 {
-  return (bpf_curve_valid() ? spur_shift_max : SPUR_SHIFT_DEFAULT);
+  static int32_t shift;
+  if (!bpf_curve_valid())
+    return SPUR_SHIFT_DEFAULT;
+  if (spur_pass2_IF != nominal) {
+    spur_pass2_IF = nominal;
+    shift = bpf_curve_reach(nominal, 1);
+    if (shift < SPUR_SHIFT_DEFAULT)
+      shift = SPUR_SHIFT_DEFAULT;
+  }
+  return shift;
 }
 enum { SPUR_A4, SPUR_C3M, SPUR_C3P, SPUR_B2, SPUR_A3, SPUR_B5, SPUR_FAMILIES };   // 266.95, 355.78, 356.10, 533.91, 712.50, 1603.60 MHz
 static uint32_t spur_family_freq[SPUR_FAMILIES];
@@ -3440,45 +3461,37 @@ int binary_search_table(freq_t f, const freq_t *table, int table_size, int gate)
 void fill_spur_table(void)
 {
   freq_t corr_IF;
-  uint32_t spur_factor;
-//  if (hw_if)
-//    spur_factor = setting.frequency_IF; // DEFAULT_IF_PLUS;
-//  else
-    spur_factor = 937746;
 
-
+#ifdef __SELFTEST_DEVELOPER__
   if (always_use_dynamic_table) {       // Only after doing selftest 1
     spur_table = dynamic_spur_table;
     spur_table_size = dynamic_spur_table_size;
     return;
   }
+#endif
   if (actual_rbw_x10 < RBW_FOR_STATIC_TABLE && !hw_if) {         // if less then 1100kHz use static table
 #if 0
     if (hw_if) {
-      spur_table = (freq_t *)static_spur_table_plus;
+      spur_table = static_spur_table_plus;
       spur_table_size = STATIC_SPUR_TABLE_SIZE_PLUS;
       spur_IF = static_spur_IF_plus;
     } else
 #endif
     {
-      spur_table = (freq_t *)static_spur_table;
+      spur_table = static_spur_table;
       spur_table_size = STATIC_SPUR_TABLE_SIZE;
       spur_IF = static_spur_IF;
     }
     return;
   }
+  spur_table_size = 0;      // no table, also when the cached windows below are still good
   corr_IF = setting.frequency_IF;
   if (dynamic_spur_IF == corr_IF && dynamic_spur_rbw == actual_rbw_x10)
     return;
   dynamic_spur_IF = corr_IF;
   dynamic_spur_rbw = actual_rbw_x10;
-  dynamic_spur_table_size = 0;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 132000000;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 153000000;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 174600000;
-//  dynamic_spur_table[dynamic_spur_table_size++] = 219000000;
   {                         // The internal spurs are found from the actual LO setting by spur_family_offset(), so
-                            // the dynamic table stays empty. On the hw_if units the former entries IF/4 - 400 kHz,
+                            // there is no table. On the hw_if units the former entries IF/4 - 400 kHz,
                             // 2IF/3 + 160 kHz and 3IF/2 held no line of their own (bench 2026-11-16/17); on the
                             // 977.4 MHz units the former entries were the same families (bench 2026-11-18).
     spur_family_freq[SPUR_A4]  = (corr_IF - 4*SI4468_LOW_IF)/4;
@@ -3506,8 +3519,6 @@ void fill_spur_table(void)
         spur_family_hi[i] = 0;
     }
   }
-  spur_table = dynamic_spur_table;
-  spur_table_size = dynamic_spur_table_size;
 #if 0
   return; // TODO remove spur table updating.
   for (i=0; i < sizeof(spur_div)/sizeof(uint8_t); i++)
@@ -3955,6 +3966,7 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
   if (i == 0 && (dirty || setting.frequency_step != setup_frequency_step)) {
     const bool hw = dirty;
     if (hw) {
+    dirty = false;                                                          // first: a console command during the setup sets it again
 #ifdef __ADF4351__
     clear_frequency_cache();
 #endif
@@ -3971,7 +3983,6 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
     prev_output_level_dBm = MIN_RSSI_VALUE;                     // clear cached level setting
     for (int t=0;t<TRACES_MAX;t++)
       setting.scan_after_dirty[t] = 0;
-    dirty = false;
     sweep_elapsed = chVTGetSystemTimeX();                              // for measuring accumulated time
     }
     // The RBW (auto RBW, sub-steps), the step delay and the RSSI correction of the RBW depend on the step
@@ -4333,6 +4344,7 @@ pureRSSI_t perform(bool break_on_operation, int i, freq_t f, int tracking)     /
           modulation_table += 2;
         current_fm_modulation = (int *)fm_modulation[modulation_table];
         f -= fm_modulation_offset[modulation_table];           // Shift output frequency
+        real_old_freq[SI4432_LO] = 0;                          // set_freq() moves up, whatever the last frequency was
       }
 #endif
     }
@@ -4456,8 +4468,9 @@ modulation_again:
 #endif
 
 
-    if (/* MODE_INPUT(setting.mode) && */ i > 0 && FREQ_IS_CW())              // In input mode in zero span mode after first setting of the LO's
+    if (/* MODE_INPUT(setting.mode) && */ i > 0 && FREQ_IS_CW() && setting.frequency_step == 0) // In input mode in zero span mode after first setting of the LO's
       goto skip_LO_setting;                                             // No more LO changes required, save some time and jump over the code
+                                                                        // (scan and scanraw can step through their own frequencies while the sweep is at zero span)
 
 
     // -------------- START Calculate the IF -----------------------------
@@ -4561,7 +4574,7 @@ again:                                                              // Spur redu
             {
               if ((debug_avoid && debug_avoid_second) || spur_second_pass) {
 #ifdef TINYSA4
-                local_IF += spur_pass2_shift();    // second pass at a shifted IF, inside the filter
+                local_IF += spur_pass2_shift(local_IF);    // second pass at a shifted IF, inside the filter
                 LO_spur_shifted = true;
                 LO_shifting = true;
               } else {
@@ -5156,7 +5169,8 @@ again:                                                              // Spur redu
 #endif
         return(0);         // abort
       }
-      if ( i==1 && MODE_OUTPUT(setting.mode) && setting.modulation != MO_NONE && setting.modulation != MO_EXTERNAL) { // if in output mode with modulation and LO setup done
+      // In output mode with modulation and LO setup done. Only an operation ends this loop: not for scanraw, which passes false
+      if ( i==1 && break_on_operation && setting.modulation != MO_NONE && setting.modulation != MO_EXTERNAL) {
 //        i = 1;              // Everything set so skip LO setting
 
 #if 0
@@ -6317,6 +6331,8 @@ static volatile int dummy;
       target_level += PURE_TO_float(get_frequency_correction(min_target_freq));
     if (setting.extra_lna)
       target_level = LNA_AUTO_TARGET_LEVEL;
+    if (setting.measurement == M_AM)  // a varying level must stay below the range where the AGC of the receiver works
+      target_level = -50;
 #endif
     int actual_max_level = (peakIndex == 0 ? -100 :(int) (measured[peakTrace][peakIndex] - get_attenuation()) ) + setting.external_gain; // If no max found reduce attenuation
     if (actual_max_level < target_level && setting.attenuate_x2 > 0) {
@@ -6465,18 +6481,12 @@ static volatile int dummy;
       markers[i].enabled = search_maximum(i, getFrequency(markers[0].index)*(i+1), (i+1)*H_SPACING);
 #ifdef TINYSA4
   } else if (setting.measurement == M_AM  && markers[0].index > 10) { // ----------AM measurement
-    int l = markers[1].index;
-    int r = markers[2].index;
-    if (r < l) {
-      l = markers[2].index;
-      r = markers[1].index;
-      markers[1].index = l;
-      markers[2].index = r;
+    // The sidebands are one modulation frequency from the carrier, the span is 5 times that
+    int d = sweep_points / 5;
+    if (markers[0].index >= d && markers[0].index + d < sweep_points) {
+      set_marker_index(1, markers[0].index - d);
+      set_marker_index(2, markers[0].index + d);
     }
-    freq_t lf = getFrequency(l);
-    freq_t rf = getFrequency(r);
-    markers[1].frequency = lf;
-    markers[2].frequency = rf;
 #endif
   } else if (setting.measurement == M_OIP3  && markers[0].index > 10 && markers[1].index > 10) { // ----------IOP measurement
     int l = markers[0].index;
@@ -7541,7 +7551,7 @@ common_silent:
 
 extern void menu_autosettings_cb(int item, uint16_t data);
 
-#ifdef TINYSA4
+#ifdef __SELFTEST_DEVELOPER__
 int last_spur = 0;
 int add_spur(int f, float p)
 {
@@ -7632,6 +7642,7 @@ void selftest(int test)
 #ifdef TINYSA4
   bool old_ultra = config.ultra;
   config.ultra = true;
+  debug_avoid = false;                        // It overwrites the reference trace of the tests
 //  if (adc_vbat_read() < 3800) {
 //    drawMessageBox("Battery low", "Charge before testing", 2000);
 //    goto quit;
@@ -7669,6 +7680,8 @@ void selftest(int test)
         no_wait = true;
       }
       test_step -= 1;
+      if ((unsigned int)test_step >= TEST_COUNT)  // no such test
+        goto quit;
     }
     do {
       test_prepare(test_step);
@@ -7720,15 +7733,12 @@ quit:
     if (setting.test_argument == 0) ili9341_clear_screen();
 #ifdef TINYSA4
     config_recall();
-    config.cor_am = 0;
-    config.cor_nfm = 0;
-    config.cor_wfm = 0;
 #endif
     in_selftest = false;
     ignore_stored = false;
     reset_settings(M_LOW);
     set_refer_output(-1);
-#ifdef TINYSA4
+#ifdef __SELFTEST_DEVELOPER__
   } else if (test == 1) {
     float average, p;
     freq_t start = get_sweep_frequency(ST_START);
@@ -7824,8 +7834,7 @@ quit:
     reset_settings(M_LOW);
     set_sweep_frequency(ST_START, start);
     set_sweep_frequency(ST_STOP, stop);
-#endif
-  } else if (false && test == 2) {                                   // Attenuator test
+  } else if (test == 2) {                                   // Attenuator test
     in_selftest = true;
     reset_settings(M_LOW);
 #if 1
@@ -7860,7 +7869,6 @@ quit:
     test_validate(TEST_ATTEN);                       // Validate test
 #endif
     reset_settings(M_LOW);
-#ifdef TINYSA4
   } else if (test == 3) {                       // RBW step time search
 #define R_TABLE_SIZE 5
 static int R_table[R_TABLE_SIZE] = {1,3,-3,4,5};
@@ -8439,6 +8447,7 @@ void calibrate_harmonic(void)
   ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
   ili9341_drawstring_7x13("Calibration complete", 40, 200);
   quit:
+  config_recall();                          // a failed calibration changes nothing, a good one was just saved
   config.ultra = old_ultra;
   ili9341_drawstring_7x13("Touch screen to continue", 40, 220);
   wait_user();
@@ -8604,6 +8613,7 @@ void calibrate(void)
 //  setting.frequency_IF = config.frequency_IF1;    // set in selftest
   setting.test_argument = -7;
   selftest(0);
+  config.setting_frequency_30mhz = 3000000000;    // selftest() reloaded the config: without FREQ CORR again, as the LO
   int if_error = peakFreq - 30000000;
   if (if_error > -2000000 && if_error < 2000000) {
     config.frequency_IF1 += if_error;
@@ -8666,6 +8676,10 @@ void calibrate(void)
   set_trace_scale(10);
   set_sweep_points(POINTS_COUNT);
   force_signal_path = false;
+  // The last step was measured on the CAL harmonic at 2.43 GHz: about -80 dBm, and below -110 dBm (noise) when another
+  // 30 MHz signal without harmonics is connected. The steps above and the direct path need these harmonics
+  if (actual_t[POINTS_COUNT/3] < -100)
+    goto low_level;
 
 #endif
 #endif
@@ -8893,8 +8907,15 @@ low_level:
   ili9341_set_foreground(LCD_BRIGHT_COLOR_GREEN);
   ili9341_drawstring_7x13("Calibration complete", 40, CAL_MSG_Y + 20);
 quit:
+  in_calibration = false;
+  config_recall();                          // a failed calibration changes nothing, a good one was just saved
 #ifdef TINYSA4
   config.ultra = old_ultra;
+  ADF4351_recalculate_PFDRFout();           // the LO with FREQ CORR again
+  SI4463_apply_ircal();
+  nominal_offset_if1 = 0;                   // these depend on IF1 and the filter curve
+  dynamic_spur_IF = 0;
+  spur_pass2_IF = 0;
 #endif
   ili9341_drawstring_7x13("Touch screen to continue", 40, CAL_MSG_Y + 40);
   wait_user();

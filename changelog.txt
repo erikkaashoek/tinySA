@@ -1,3 +1,30 @@
+V1.4404 2026-12-25 For all tinySA models
+- MEASURE > AM now shows the right modulation depth for strong signals. Above about -45 dBm 30 % could show as 40 %, 100 % as 167 %, or no depth was shown (Ultra only)
+- MEASURE > AM no longer accepts a modulation frequency below 3 kHz or above 10 kHz: the tinySA basic cannot measure these and showed a wrong depth (tinySA basic only)
+- MEASURE > CHANNEL POWER and SNR: the minus sign of the levels is now on the screen (tinySA basic only)
+- Generator: FM is now on the set frequency after a console scan, it could be 160 or 320 kHz too low (tinySA basic only)
+- Console: a command sent directly after another one is no longer ignored, for example "output off" after "level" left the output on (tinySA basic only)
+- PRESET > LOAD DEFAULTS now also switches LISTEN and the BEEP of the trigger off. With LISTEN on the tinySA does not sweep, so it seemed to hang
+- Console: "scan" and "scanraw" now measure the requested frequencies when the tinySA is in zero span. They measured every point at the start frequency, so a PC program got a wrong spectrum
+- LEVEL CAL now stops with "Signal level incorrect" when a 30 MHz signal from another source is connected instead of CAL. It completed, and levels above 2.4 GHz could then be up to 10 dB wrong (Ultra only)
+- A LEVEL CAL that fails no longer changes the calibration: the previous one stays in use. It left a partly new calibration behind
+- FREQ CORR stays in use after a LEVEL CAL, it was ignored until the next restart. LEVEL CAL now also uses the right levels above 2.4 GHz when FREQ CORR is set, they were 1 to 2 dB off at 5000 ppb: rerun LEVEL CAL once if you use FREQ CORR (Ultra only)
+- ZS405: with SPUR REMOVAL on and an RBW of 100 kHz or less, levels could read low on some units
+- During a LEVEL CAL and while its end screen waits for a touch the hardware version could change to Unknown, and the tinySA then measured with the wrong settings for a short time (Ultra only)
+- STORAGE: a save on a full SD card now reports a failure. It reported success, with an incomplete file (Ultra only)
+- The 10 to 500 keys of the SCALE/DIV keypad no longer accept more digits than fit, too many could hang the tinySA until a restart
+- LISTEN no longer gives wrong sounds when a signal drops more than 16 dB below its peak
+- The beep of the trigger works again after a PULSE CAL, it stayed silent until the next restart (Ultra only)
+- Console: commands that arrive while the screen is being drawn can no longer hang the tinySA
+- Console: "scanraw" in generator mode with modulation on no longer hangs the tinySA
+- Console: a command that cannot run within 20 s, for example during a LEVEL CAL, now ends with "Command timeout" and the prompt, so a PC program no longer keeps waiting
+- CONFIG > BRIGHTNESS can now also be left with a touch of the screen, before only with a click of the jog button (Ultra only)
+- LEVEL CAL > CALIBRATE above: the title with the frequency and level to connect now fits on the screen, its end was cut off (Ultra only)
+- Console: "text" without an open keypad is now refused. It changed the setting of the last keypad that was used, and closed the next keypad that was opened
+- Console: "leveloffset direct output {value}" is accepted, it only showed the usage text. "leveloffset switch output" does not exist on the Ultra and is now refused (Ultra only)
+- Console: after the command "avoid auto" the self test no longer shows Critical for a good tinySA (Ultra only)
+- Console: "selftest 1" and "selftest 3", tests for developers, are no longer in the firmware (Ultra only)
+
 V1.4366 2026-12-19 For all tinySA Ultra models
 - Fewer false lines next to strong signals: the lines 0.94 MHz and 0.63 MHz below a strong signal were 32 to 45 dB below it, now more than 60 dB below
 - Rerun LEVEL CAL once after this update: it now also tunes each unit against the 0.94 MHz line, and it calibrates the level of DIRECT MODE up to 3 dB more accurately

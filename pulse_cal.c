@@ -108,6 +108,7 @@ static const char *pulse_cal_measure(int64_t c0, int seconds, bool screen)
 
   // Trigger input PA4: TIM3_CH2 capture of the rising edge, filter 8 clocks
   set_audio_mode(A_INPUT);                    // DAC off
+  pwmStop(&PWMD3);                            // the next beep sets up TIM3 again
   rccEnableTIM3(false);
   TIM3->CR1 = 0; TIM3->SMCR = 0; TIM3->DIER = 0; TIM3->CCER = 0;
   TIM3->PSC = 0; TIM3->ARR = 0xFFFF;

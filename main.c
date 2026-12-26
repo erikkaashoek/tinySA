@@ -112,6 +112,7 @@ static bool shell_check_connect(void);
 uint8_t sweep_mode = SWEEP_ENABLE;
 uint16_t sweep_once_count = 1;
 uint16_t redraw_request = 0; // contains REDRAW_XXX flags
+volatile uint8_t settings_changed = false;
 // Version text, displayed in Config->Version menu, also send by info command
 const char * const info_about[]={
   BOARD_NAME,
@@ -167,7 +168,7 @@ bool has_esd = false;
 // Run the console command the shell thread handed over. Always in the sweep thread, so a command
 // never uses the LCD at the same time as the screen (two threads on the SPI DMA hang the tinySA).
 // ui_wait: called from a loop that waits for the user (keypad, version screen, "touch to continue"),
-// there only a CMD_RUN_IN_UI command (capture) runs, the others wait for the sweep loop.
+// there only a CMD_RUN_IN_UI command (capture, text) runs, the others wait for the sweep loop.
 void shell_run_pending(bool ui_wait)
 {
   chSysLock();
@@ -203,12 +204,15 @@ void shell_run_pending(bool ui_wait)
       chSysUnlock();
     }
 
-    if (dirty && !ui_wait) {      // not over the screen that waits
-      if (MODE_OUTPUT(setting.mode))
-        draw_menu();    // update screen if in output mode and dirty
-      else
-        redraw_request |= REDRAW_CAL_STATUS | REDRAW_AREA | REDRAW_FREQUENCY;
-    }
+    if (dirty)
+      settings_changed = true;
+  }
+  if (settings_changed && !ui_wait) {       // not over the screen that waits
+    settings_changed = false;
+    if (MODE_OUTPUT(setting.mode))
+      draw_menu();                          // the output mode screen is a menu
+    else
+      redraw_request |= REDRAW_CAL_STATUS | REDRAW_AREA | REDRAW_FREQUENCY;
   }
 }
 
@@ -993,11 +997,13 @@ VNA_SHELL_FUNCTION(cmd_dump)
 #endif
 
 uint8_t in_menu_command;
+uint8_t menu_keypad;                // set by ui.c: the menu command selected a keypad, for the next text command
 
 VNA_SHELL_FUNCTION(cmd_menu)
 {
   ui_mode_normal();
   menu_current_level = 0;
+  menu_keypad = false;
   if (argc == 0) {
     return;
   }
@@ -1017,13 +1023,16 @@ uint8_t remote_text = false;
 uint8_t keypad_open = false;        // set by ui.c while the sweep thread waits for keypad input
 VNA_SHELL_FUNCTION(cmd_text)
 {
-  if (argc!= 1)
+  if (argc != 1 || !(keypad_open || menu_keypad)) {     // keypad_mode is still the last keypad that was used
+    usage_printf("text {value} for the open keypad\r\n");
     return;
+  }
+  menu_keypad = false;
   ui_set_keypad_text(argv[0]);
   uistat.value = my_atof(kp_buf);
   uistat.freq_value = my_atoui(kp_buf);
   set_numeric_value();
-  remote_text = true;
+  remote_text = keypad_open;            // close the open keypad, not the next one
   ui_mode_normal();
 }
 
@@ -2649,37 +2658,50 @@ typedef struct version_t {
 
 const version_t hw_version_text[] =
 {
- { 165, 179,    "V0.4.5.1",     1,      0, " ZS405"},
+ { 155, 179,    "V0.4.5.1",     1,      0, " ZS405"},   // a unit reads 165..166
  { 180, 195,    "V0.4.5.1.1",   2,      0, " ZS405"},
  { 250, 350,    "V0.4.6",       3,      1, "+ ZS406"},
+ { 2051, 2199,  "V0.5.3",       103,    1, "+ ZS407"},   // a unit reads 2127
  { 2200, 2299,  "V0.5.4",       103,    1, "+ ZS407"},
 };
 #define MAX_VERSION_TEXT    (sizeof(hw_version_text) / sizeof(hw_version_text[0]))
 
 uint16_t hwid = 0;
 uint16_t hw_if = 0;
-char *hw_text = "";
+const char *hw_text = "";
+const char *hw_version = "Unknown";
+uint16_t hw_version_adc;
 
-const char *get_hw_version_text(void)
+// Identify the board from its version voltage. Only once, at start-up: a wrong reading later on would change the
+// hardware type of a running unit. Shortly after power on the voltage may still be settling, so it counts only when
+// the averages over two successive blocks of 16 ms agree within one count and the table has it. An unknown board is
+// given up after 1 s.
+#define HW_ADC_SAMPLES  16
+static void detect_hw_version(void)
 {
-  int v2 = -100;
-  int v = adc1_single_read(0);
-  while (v-v2 < -20 || v-v2 > +20) {
-    v2 = v;
-    chThdSleepMilliseconds(1);
-    v = adc1_single_read(0);
-  }
-  for (size_t i=0; i<MAX_VERSION_TEXT;i++) {
-    if (hw_version_text[i].min_adc <= v && v <= hw_version_text[i].max_adc) {
-      hwid = hw_version_text[i].hwid;
-      hw_if = hw_version_text[i].hw_if;
-      hw_text = (char *) hw_version_text[i].hw_text;
-      return hw_version_text[i].text;
+  int last = 0;
+  for (int t = 0; t < 1000 / HW_ADC_SAMPLES; t++) {
+    int sum = 0;
+    for (int i = 0; i < HW_ADC_SAMPLES; i++) {
+      sum += adc1_single_read(0);
+      chThdSleepMilliseconds(1);
+    }
+    int change = sum - last;
+    last = sum;
+    hw_version_adc = (sum + HW_ADC_SAMPLES / 2) / HW_ADC_SAMPLES;
+    if (change < -HW_ADC_SAMPLES || change > HW_ADC_SAMPLES)
+      continue;                                             // not stable yet
+    for (size_t i = 0; i < MAX_VERSION_TEXT; i++) {
+      const version_t *v = &hw_version_text[i];
+      if (v->min_adc <= hw_version_adc && hw_version_adc <= v->max_adc) {
+        hwid = v->hwid;
+        hw_if = v->hw_if;
+        hw_text = v->hw_text;
+        hw_version = v->text;
+        return;
+      }
     }
   }
-  hwid = 0;
-  hw_if = 0;
-  return "Unknown";
 }
 #else
 const char *hw_text = "ZS304";
@@ -2690,7 +2712,7 @@ VNA_SHELL_FUNCTION(cmd_version)
   (void)argc;
   (void)argv;
 #ifdef TINYSA4
-  shell_printf("%s\r\nHW Version:%s %s\r\n", TINYSA_VERSION, get_hw_version_text(), (max2871?"max2871":""));
+  shell_printf("%s\r\nHW Version:%s %s\r\n", TINYSA_VERSION, hw_version, (max2871?"max2871":""));
 #else
   shell_printf("%s\r\n", TINYSA_VERSION);
 #endif
@@ -2843,8 +2865,8 @@ static const VNAShellCommand commands[] =
 #ifdef __NOISE_FIGURE__
     {"nf",          cmd_nf,            CMD_RUN_IN_LOAD},
 #endif
-    {"saveconfig"  , cmd_saveconfig  , CMD_RUN_IN_LOAD},
-    {"clearconfig" , cmd_clearconfig , CMD_RUN_IN_LOAD},
+    {"saveconfig"  , cmd_saveconfig  , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
+    {"clearconfig" , cmd_clearconfig , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"data"        , cmd_data        , CMD_WAIT_MUTEX},
 #ifdef ENABLED_DUMP
     {"dump"        , cmd_dump        , 0},
@@ -2871,8 +2893,8 @@ static const VNAShellCommand commands[] =
     {"waitscan"    , cmd_waitscan    , CMD_RUN_IN_LOAD},                                 // This lets the sweep continue
     {"repeat"      , cmd_repeat      , CMD_RUN_IN_LOAD},
     {"status"      , cmd_status      , CMD_RUN_IN_LOAD},
-    {"caloutput"   , cmd_caloutput   , CMD_RUN_IN_LOAD},
-    {"save"        , cmd_save        , CMD_RUN_IN_LOAD},
+    {"caloutput"   , cmd_caloutput   , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
+    {"save"        , cmd_save        , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"recall"      , cmd_recall      , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"trace"       , cmd_trace       , CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     {"trigger"     , cmd_trigger     , CMD_RUN_IN_LOAD},
@@ -2908,10 +2930,10 @@ static const VNAShellCommand commands[] =
 #endif
     { "if", cmd_if,    CMD_RUN_IN_LOAD },
 #ifdef TINYSA4
-    { "if1", cmd_if1,    CMD_RUN_IN_LOAD },
+    { "if1", cmd_if1,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
     { "ircal", cmd_ircal,    CMD_WAIT_MUTEX },
-    { "lna2", cmd_lna2,    CMD_RUN_IN_LOAD },
-    { "agc", cmd_agc,    CMD_RUN_IN_LOAD },
+    { "lna2", cmd_lna2,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
+    { "agc", cmd_agc,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 #endif
     { "actual_freq", cmd_actual_freq, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 #ifdef TINYSA4
@@ -2937,7 +2959,7 @@ static const VNAShellCommand commands[] =
     { "ultra", cmd_ultra,    CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 //    { "ultra_start", cmd_ultra_start, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
 #endif
-    { "load", cmd_load,   CMD_RUN_IN_LOAD },
+    { "load", cmd_load,   CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD },
     { "ext_gain", cmd_ext_gain, CMD_RUN_IN_LOAD},
     { "output", cmd_output,    CMD_RUN_IN_LOAD },
     { "deviceid", cmd_deviceid,    CMD_RUN_IN_LOAD },
@@ -2949,7 +2971,7 @@ static const VNAShellCommand commands[] =
     { "correction", cmd_correction,   CMD_RUN_IN_LOAD },
     { "calc", cmd_calc, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD},
     { "menu", cmd_menu, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD | CMD_UI_ON },
-    { "text", cmd_text, CMD_RUN_IN_LOAD},
+    { "text", cmd_text, CMD_WAIT_MUTEX | CMD_RUN_IN_LOAD | CMD_RUN_IN_UI},
     { "remark", cmd_remark, CMD_RUN_IN_LOAD },
 #ifdef ENABLE_SD_CARD_CMD
     { "sd_list",   cmd_sd_list,   CMD_WAIT_MUTEX },
@@ -3303,7 +3325,7 @@ static void VNAShell_executeLine(char *line)
     }
 #endif
     // The sweep thread stays in an open keypad until it closes: answer at once instead of a 20 s timeout.
-    // A CMD_RUN_IN_UI command (capture) runs there in shell_run_pending().
+    // A CMD_RUN_IN_UI command (capture, text) runs there in shell_run_pending().
     if ((cmd_flag & (CMD_WAIT_MUTEX | CMD_RUN_IN_UI)) == CMD_WAIT_MUTEX && keypad_open) {
       shell_printf("keypad active" VNA_SHELL_NEWLINE_STR VNA_SHELL_PROMPT_STR);
       return;
@@ -3328,10 +3350,12 @@ static void VNAShell_executeLine(char *line)
           if (result == MSG_TIMEOUT) {
             timeout_count++;
             if (timeout_count > 3) {
-              shell_printf("Command timeout\r\n");
               chSysLock();
+              bool stuck = shell_function != 0;   // 0: the sweep thread just took it and gives the prompt
               shell_function = 0;  // clear stuck command
               chSysUnlock();
+              if (stuck)
+                shell_printf("Command timeout" VNA_SHELL_NEWLINE_STR VNA_SHELL_PROMPT_STR);
               break;
             }
           }
@@ -3341,21 +3365,19 @@ static void VNAShell_executeLine(char *line)
       operation_requested = false; // otherwise commands  will be aborted
       scp->sc_function(shell_nargs - 1, &shell_args[1]);
       shell_printf(VNA_SHELL_PROMPT_STR);
+      if (dirty)
+        settings_changed = true;
 #ifdef __USE_USB_MSC__
-      if (dirty && !msc_disk_mode) {
+      if (settings_changed && !msc_disk_mode) {
 #else
-      if (dirty) {
+      if (settings_changed) {
 #endif
         chSysLock();
         operation_requested |= OP_CONSOLE;  // ensure output is updated: stop the sweep, not a lever event
-        chSysUnlock();
-        if (MODE_OUTPUT(setting.mode))
-          draw_menu();    // update screen if in output mode and dirty
-        else
-          redraw_request |= REDRAW_CAL_STATUS | REDRAW_AREA | REDRAW_FREQUENCY;
+        chSysUnlock();                      // shell_run_pending() draws: never in this thread
       }
 #ifdef __USE_USB_MSC__
-      shell_direct_cmd = false;     // after draw_menu(), which uses SPI1
+      shell_direct_cmd = false;
 #endif
     }
     return;
@@ -3674,7 +3696,7 @@ int main(void)
  * SPI LCD Initialize
  */
 #ifdef TINYSA4
-  (void) get_hw_version_text();     // This sets the hwid, must be before ili9341_init;
+  detect_hw_version();              // This sets the hwid, must be before ili9341_init;
 #endif
   ili9341_init();
   PULSE
@@ -3755,9 +3777,6 @@ int main(void)
   set_freq_boundaries();        // In case harmonic_start was set
   SI4463_apply_ircal();         // the Si4468 was set up before the config was read
 #endif
-  config.cor_am = 0;        // Should be removed from config
-  config.cor_nfm = 0;
-  config.cor_wfm = 0;
   ili9341_flip(config.flip);
 
   if (reset_state || caldata_recall(0) == -1) {

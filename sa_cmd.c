@@ -127,9 +127,7 @@ VNA_SHELL_FUNCTION(cmd_modulation )
       if (v < 0)
         goto usage;
       config.wfm_1khz_harmonic = (v ? 100 : 0);
-      dirty = true;                             // the modulation table is rebuilt
-      if (MODE_OUTPUT(setting.mode) && !msc_disk_mode)
-        draw_menu();                            // the button shows the state
+      dirty = true;                             // the modulation table is rebuilt, the button shows the state
     }
   }
 #endif
@@ -149,8 +147,8 @@ VNA_SHELL_FUNCTION(cmd_modulation )
 #endif
     }
 #ifdef __BURST__
-    if (m >= 7 && MODE_OUTPUT(setting.mode) && !msc_disk_mode)
-      draw_menu();                                          // burst settings do not set dirty: update the MOD button
+    if (m >= 7)
+      settings_changed = true;                              // burst settings do not set dirty: update the MOD button
 #endif
 #else
     set_modulation_frequency(a);
@@ -256,12 +254,12 @@ VNA_SHELL_FUNCTION(cmd_lna)
 
 VNA_SHELL_FUNCTION(cmd_avoid)
 {
-  extern freq_t dynamic_spur_table[];       // Frequencies to be calculated
-  extern int dynamic_spur_table_size;
+  extern const freq_t *spur_table;          // the table in use: static, from selftest 1, or empty
+  extern int spur_table_size;
   int m = generic_option_cmd("avoid", "auto|off|on|dump", argc, argv[0]);
   if (m == 3) {
-    for (int i=0; i < dynamic_spur_table_size; i++)
-      shell_printf("%D\n",dynamic_spur_table[i]);
+    for (int i=0; i < spur_table_size; i++)
+      shell_printf("%D\n",spur_table[i]);
   }
   else if (m>=0) {
     set_avoid(m);
@@ -588,9 +586,10 @@ VNA_SHELL_FUNCTION(cmd_leveloffset)
     v = my_atof(argv[2]);
     switch (mode){
       case 0: config.low_level_output_offset = v; config.output_is_calibrated = true; break;
-      case 1: config.high_level_output_offset = v; break;
 #ifdef TINYSA4
-      case 19: config.direct_level_output_offset = v; break;
+      case 11: config.direct_level_output_offset = v; break;
+#else
+      case 1: config.high_level_output_offset = v; break;
 #endif
       default: goto usage;
     }
@@ -918,7 +917,13 @@ usage:
 VNA_SHELL_FUNCTION(cmd_selftest)
 {
   if (argc < 1 || argc > 2 || argv[0][0] == '?') {
-    usage_printf("selftest (1-3) [arg]\r\n");
+#ifdef __SELFTEST_DEVELOPER__
+    usage_printf("selftest 0-3|6-10 [arg]\r\n");
+#elif defined(TINYSA4)
+    usage_printf("selftest 0|6-10 [arg]\r\n");
+#else
+    usage_printf("selftest 0 [arg]\r\n");
+#endif
     return;
   }
   setting.test = my_atoi(argv[0]);

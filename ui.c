@@ -730,9 +730,6 @@ touch_position(int *x, int *y)
   *x = tx;
   *y = ty;
 }
-#ifdef TINYSA4
-extern const char *get_hw_version_text(void);
-#endif
 
 void
 show_version(void)
@@ -767,7 +764,7 @@ show_version(void)
     ili9341_drawstring_7x13(info_about[i++], x, y+=bFONT_STR_HEIGHT+2-5);
   }
   lcd_set_font(FONT_NORMAL);
-  lcd_printf(x, y+=bFONT_STR_HEIGHT, "HW Version:%s (%d) %s", get_hw_version_text(), adc1_single_read(0), (si5351_available?"SI5351":""));
+  lcd_printf(x, y+=bFONT_STR_HEIGHT, "HW Version:%s (%d) %s", hw_version, hw_version_adc, (si5351_available?"SI5351":""));
 
 extern const char *states[];
 #define ENABLE_THREADS_COMMAND
@@ -3258,7 +3255,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_measure_acb)
       for (int i = 1; i< 3; i++) {
         markers[i].enabled = M_ENABLED;
 #ifdef TINYSA4
-        markers[i].mtype = M_DELTA| M_TRACKING;
+        markers[i].mtype = M_DELTA;
 #else
 //        markers[i].mtype = M_DELTA;// | M_TRACKING;
 #endif
@@ -3281,8 +3278,10 @@ static UI_FUNCTION_ADV_CALLBACK(menu_measure_acb)
       span = uistat.value;
 #ifdef TINYSA4
       if (span < 500 || span > 10000)
-        goto no_measurement;
+#else
+      if (span < 3000 || span > 10000)
 #endif
+        goto no_measurement;
 #ifdef TINYSA4
       set_RBW((span * 5 / 50) / 100);
 #endif
@@ -4221,6 +4220,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_brightness_acb)
   ili9341_fill(LCD_WIDTH/2-12*bFONT_WIDTH, LCD_HEIGHT/2-20, 23*bFONT_WIDTH, 40);
   lcd_printf(LCD_WIDTH/2-8*bFONT_WIDTH, LCD_HEIGHT/2-13, "BRIGHTNESS %3d%% ", value);
   lcd_printf(LCD_WIDTH/2-11*bFONT_WIDTH, LCD_HEIGHT/2+2, S_LARROW " USE LEVELER BUTTON " S_RARROW);
+  touch_wait_release();                 // the touch that opened it
   while (TRUE) {
     uint16_t status = btn_check();
     if (status & (EVT_UP|EVT_DOWN)) {
@@ -4234,7 +4234,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_brightness_acb)
         chThdSleepMilliseconds(100);
       } while ((status = btn_wait_release()) != 0);
     }
-    if (status == EVT_BUTTON_SINGLE_CLICK)
+    if (status == EVT_BUTTON_SINGLE_CLICK || touch_check() == EVT_TOUCH_PRESSED)
       break;
   }
   config._brightness = (uint8_t)value;
@@ -5561,7 +5561,7 @@ static const menuitem_t menu_measure[] = {
 #ifdef TINYSA4
 static const menuitem_t menu_calibrate_harmonic[] =
 {
- { MT_FORM | MT_TITLE,      1, "Connect %sHz at -50 to -10dBm",  menu_calibrate_harmonic_acb},      // Titles can have advanced callback for title format
+ { MT_FORM | MT_TITLE,      1, "Connect %sHz, -50 to -10dBm",  menu_calibrate_harmonic_acb},        // Titles can have advanced callback for title format, 31 characters fit
 // { MT_FORM | MT_TITLE,      0, "Connect 5.34GHz at -50 to -10dBm",  NULL},
 #ifdef TINYSA4
   { MT_FORM | MT_CALLBACK,   3, "CALIBRATE",        menu_calibrate_cb},
@@ -7109,7 +7109,7 @@ redraw_cal_status:
 
 #ifdef TINYSA4
   y += YSTEP;
-  ili9341_drawstring(&(get_hw_version_text()[3]),x, y);
+  ili9341_drawstring(&hw_version[3], x, y);
 #endif
 
 #ifdef __USE_RTC__
@@ -8085,9 +8085,15 @@ ui_mode_menu(void)
   redraw_request|=REDRAW_BATTERY|REDRAW_CAL_STATUS;
 }
 
+extern uint8_t in_menu_command;     // main.c: the menu and text console commands
+extern uint8_t menu_keypad;
+extern uint8_t remote_text;
+extern uint8_t keypad_open;
+
 static void
 ui_mode_keypad(int _keypad_mode)
 {
+  menu_keypad = in_menu_command;
   if (ui_mode == UI_KEYPAD && keypad_mode == _keypad_mode )
     return;
 
@@ -8369,7 +8375,7 @@ num_keypad_click(int c, int kp_index)
     return KP_DONE;
   } else if (c <= 9 && kp_index < NUMINPUT_LEN) {
     kp_buf[kp_index++] = '0' + c;
-  } else if (c>=KP_0) {
+  } else if (c>=KP_0 && kp_index <= NUMINPUT_LEN - 3) {     // adds up to 3 characters
     kp_buf[kp_index++] = keypad_scale_text[c-KP_0][0];
     if (c >=KP_10)
       kp_buf[kp_index++] = '0';
@@ -8486,10 +8492,6 @@ keypad_apply_touch(void)
   }
   return -1;
 }
-
-extern uint8_t in_menu_command;
-extern uint8_t remote_text;
-extern uint8_t keypad_open;
 
 static void
 ui_process_keypad(void)
@@ -8683,10 +8685,17 @@ static FRESULT sa_create_file(char *fs_filename)
   return res;
 }
 
+// f_write() reports no error on a full card, it only writes less
+static FRESULT sa_write_file(const void *buf, UINT len)
+{
+  UINT size;
+  FRESULT res = f_write(fs_file, buf, len, &size);
+  return res == FR_OK && size != len ? FR_DENIED : res;
+}
+
 static void sa_save_file(uint8_t format) {
   uint16_t *buf_16;
   int i, y;
-  UINT size;
   char fs_filename[FF_LFN_BUF];
 #ifdef __DISABLE_HOT_INSERT__
   if (!sd_card_inserted_at_boot) {
@@ -8750,13 +8759,13 @@ static void sa_save_file(uint8_t format) {
        */
       case FMT_BMP_FILE:
       buf_16 = spi_buffer;
-      res = f_write(fs_file, bmp_header_v4, BMP_HEAD_SIZE, &size); // Write header struct
+      res = sa_write_file(bmp_header_v4, BMP_HEAD_SIZE); // Write header struct
 //      total_size+=size;
       ili9341_set_background(LCD_SWEEP_LINE_COLOR);
       for (y = LCD_HEIGHT-1; y >= 0 && res == FR_OK; y--) {
         ili9341_read_memory(0, y, LCD_WIDTH, 1, buf_16);
         swap_bytes(buf_16, LCD_WIDTH);
-        res = f_write(fs_file, buf_16, LCD_WIDTH*sizeof(uint16_t), &size);
+        res = sa_write_file(buf_16, LCD_WIDTH*sizeof(uint16_t));
 //        total_size+=size;
         ili9341_fill(LCD_WIDTH-1, y, 1, 1);
       }
@@ -8775,7 +8784,7 @@ static void sa_save_file(uint8_t format) {
           if (file_mask & 8)  buf += plot_printf(buf, 100, " %.3f", value(measured[TRACE_STORED2][i]));
           if (file_mask & 16) buf += plot_printf(buf, 100, " %.3f", value(measured[TRACE_TEMP][i]));
           buf += plot_printf(buf, 100, "\r\n");
-          res = f_write(fs_file, (char *)spi_buffer, buf - (char *)spi_buffer, &size);
+          res = sa_write_file(spi_buffer, buf - (char *)spi_buffer);
         }
       break;
       case FMT_TBL_FILE:
@@ -8785,7 +8794,7 @@ static void sa_save_file(uint8_t format) {
             buf += plot_printf(buf, 100, "%U, ", setting.limits[current_trace][i].frequency);
             buf += plot_printf(buf, 100, "%f ", setting.limits[current_trace][i].level);
             buf += plot_printf(buf, 100, "\r\n");
-            res = f_write(fs_file, (char *)spi_buffer, buf - (char *)spi_buffer, &size);
+            res = sa_write_file(spi_buffer, buf - (char *)spi_buffer);
           }
         }
       break;
@@ -8797,7 +8806,7 @@ static void sa_save_file(uint8_t format) {
             buf += plot_printf(buf, 100, "%U, ", setting.bands[i].start);
             buf += plot_printf(buf, 100, "%U, ", setting.bands[i].end);
             buf += plot_printf(buf, 100, "%f, \"%s\"\r\n", setting.bands[i].level, setting.bands[i].name);  // name: older firmware ignores it
-            res = f_write(fs_file, (char *)spi_buffer, buf - (char *)spi_buffer, &size);
+            res = sa_write_file(spi_buffer, buf - (char *)spi_buffer);
           }
         }
       break;
@@ -8810,7 +8819,7 @@ static void sa_save_file(uint8_t format) {
       {
         const char *src = (const char*)FLASH_START_ADDRESS;
         const uint32_t total = FLASH_TOTAL_SIZE;
-        res = f_write(fs_file, src, total, &size);
+        res = sa_write_file(src, total);
       }
       break;
 #endif
@@ -8828,7 +8837,7 @@ static void sa_save_file(uint8_t format) {
       //      (sizeof (setting)) - sizeof setting.checksum
             (void *)&setting.checksum - (void *) &setting
             );
-        res = f_write(fs_file, src, total, &size);
+        res = sa_write_file(src, total);
       }
       break;
       /*
@@ -8845,11 +8854,13 @@ static void sa_save_file(uint8_t format) {
       //      (sizeof (config)) - sizeof setting.config
             (void *)&config.checksum - (void *) &config
             );
-        res = f_write(fs_file, src, total, &size);
+        res = sa_write_file(src, total);
       }
       break;
     }
-    f_close(fs_file);
+    FRESULT close_res = f_close(fs_file);         // writes the last data
+    if (res == FR_OK)
+      res = close_res;
 //    shell_printf("Close = %d\r\n", res);
 //    testLog();
 //    time = chVTGetSystemTimeX() - time;
