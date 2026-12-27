@@ -1922,17 +1922,17 @@ void set_marker_frequency(int m, freq_t f)
 {
   if (m == MARKER_INVALID || !markers[m].enabled)
     return;
-  int i = 1;
+  int i = sweep_points - 1;
   markers[m].mtype &= ~M_TRACKING;
   freq_t s = (getFrequency(1) - getFrequency(0))/2;
-  while (i< sweep_points - 2){
-    if (getFrequency(i)-s  <= f && f < getFrequency(i+1)-s) {     // Avoid rounding error in s!!!!!!!
-      markers[m].index = i;
-      markers[m].frequency = f;
-      return;
-    }
-    i++;
-  }
+  if (f >= getFrequency(i) + s)       // above the sweep, or zero span
+    return;
+  while (i >= 0 && f + s < getFrequency(i))
+    i--;
+  if (i < 0)                          // below the sweep
+    return;
+  markers[m].index = i;
+  markers[m].frequency = f;
 }
 
 void set_marker_time(int m, float f)
