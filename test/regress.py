@@ -308,7 +308,7 @@ class Run:
     KEYPADS_BASIC = [
         ("start", "3", 1, 9), ("span", "3", 4, 9), ("ref level", "4 1", 2, 3), ("attenuation", "4 3", 2, 3),
         ("ext gain", "4", 5, 8), ("sweep time", "6", 5, 9), ("trigger interval", "4 6", 7, 8),
-        ("sample rep", "9", 6, 9)]
+        ("sample rep", "9", 6, 9), ("correct frequency", "9 8 9", 8, 9)]
 
     def screens(self):
         (self.out / "screens").mkdir(exist_ok=True)
