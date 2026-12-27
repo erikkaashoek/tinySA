@@ -1,4 +1,5 @@
 V1.4404 2026-12-25 For all tinySA models
+- Wide sweeps with few SWEEP POINTS or a small RBW no longer miss signals: from 0 to 6 GHz with 100 points or less, or with an RBW of 30 kHz or less, signals could be missing or much too low (Ultra only)
 - MEASURE > AM now shows the right modulation depth for strong signals. Above about -45 dBm 30 % could show as 40 %, 100 % as 167 %, or no depth was shown (Ultra only)
 - MEASURE > AM no longer accepts a modulation frequency below 3 kHz or above 10 kHz: the tinySA basic cannot measure these and showed a wrong depth (tinySA basic only)
 - MEASURE > CHANNEL POWER and SNR: the minus sign of the levels is now on the screen (tinySA basic only)
