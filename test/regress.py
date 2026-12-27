@@ -696,6 +696,8 @@ class Run:
 
         u.cmd("caloutput 30")
         res.update(self.scan_zero_span())
+        if self.ultra:
+            res.update(self.wide_step())
         self.defaults()
 
         u.raw("menu 10 4" if self.ultra else "menu 9 4")            # the version screen waits for a touch
@@ -752,6 +754,20 @@ class Run:
         res = dict(zip(("scan after a zero span sweep", "scanraw after a zero span sweep"), signal()))
         self.u.cmd("sweep 0 100M 101")                              # not left at zero span: later scans would suffer
         return res
+
+    def wide_step(self):
+        """A step that needs hundreds of sub steps, as a sweep of 0 to 6 GHz with 50 points has: up to V1.4404 the outer
+        ones were at wrong frequencies. The first point is 20 to 140 MHz, the old firmware measured 73 to 87 MHz of it.
+        Needs a signal at 30 MHz, without it there is no result."""
+        self.u.cmds("sweep 0 100M 101", "attenuate 10", "rbw auto")
+        cal = self.scan(29900000, 30100000, 11).max()
+        wide = self.scan(80000000, 200000000, 2)[0]
+        log("30 MHz: %.1f dBm, in a step of 120 MHz: %.1f dBm" % (cal, wide))
+        self.u.cmd("sweep 0 100M 101")
+        if cal < -60:
+            log("no signal at 30 MHz: no wide step check")
+            return {}
+        return {"a wide step finds a signal at its edge": bool(wide > cal - 6)}
 
     def reconnect(self):
         """Restart the unit and open its console again."""
