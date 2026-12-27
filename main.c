@@ -108,6 +108,15 @@ static void set_frequencies(freq_t start, freq_t stop, uint16_t points);
 static bool sweep(bool break_on_operation);
 static long_t my_atoi(const char *p);
 static bool shell_check_connect(void);
+#ifdef __SD_FILE_BROWSER__
+static void script_run(void);
+// The sweep thread while it runs a line of a command file from the SD card: no output to the console. Do not set
+// shell_stream to NULL for this, the console reads from it: anything a PC sent then crashed the tinySA.
+static thread_t *script_thread = NULL;
+#define IN_SCRIPT   (script_thread == chThdGetSelfX())
+#else
+#define IN_SCRIPT   false
+#endif
 
 uint8_t sweep_mode = SWEEP_ENABLE;
 uint16_t sweep_once_count = 1;
@@ -186,6 +195,10 @@ void shell_run_pending(bool ui_wait)
   chSysUnlock();
 
   if (local_func) {
+#ifdef __SD_FILE_BROWSER__
+    thread_t *in_script = script_thread; // a keypad opened by a command file: this command is from the PC
+    script_thread = NULL;
+#endif
     if (!ui_wait)                  // a UI wait loop keeps a pending touch or lever event
       operation_requested = OP_NONE; // otherwise commands will be aborted
 #ifdef __UI_OFF__
@@ -196,6 +209,9 @@ void shell_run_pending(bool ui_wait)
 
     if (ui_wait || operation_requested == OP_NONE) // Don't prompt if aborted
       shell_printf(VNA_SHELL_PROMPT_STR);
+#ifdef __SD_FILE_BROWSER__
+    script_thread = in_script;
+#endif
 
     // Resume shell thread
     if (!abort_enabled) {
@@ -411,6 +427,9 @@ static THD_FUNCTION(Thread1, arg)
     // plot trace and other indications as raster
     draw_all(completed);  // flush markmap only if scan completed to prevent
                           // remaining traces
+#ifdef __SD_FILE_BROWSER__
+    script_run();
+#endif
 #ifdef __WATCHDOG__
     wdgReset(&WDGD1);
 #endif
@@ -463,7 +482,7 @@ toggle_sweep(void)
 // Shell commands output
 int shell_printf(const char *fmt, ...)
 {
-  if (shell_stream == NULL) return 0;
+  if (shell_stream == NULL || IN_SCRIPT) return 0;
   va_list ap;
   int formatted_bytes = 0;
   va_start(ap, fmt);
@@ -475,7 +494,7 @@ int shell_printf(const char *fmt, ...)
 // Shell commands output
 int usage_printf(const char *fmt, ...)
 {
-  if (shell_stream == NULL) return 0;
+  if (shell_stream == NULL || IN_SCRIPT) return 0;
   va_list ap;
   int formatted_bytes = 0;
   va_start(ap, fmt);
@@ -581,54 +600,69 @@ VNA_SHELL_FUNCTION(cmd_resume)
     resume_sweep();
 }
 
-VNA_SHELL_FUNCTION(cmd_wait)
-{
-  (void)argc;
-  (void)argv;
-  if (argc == 1 && argv[0][0] == '?') {
-    usage_printf("wait {seconds}\r\n");
-    return;
-  }
-  break_execute = false;
-//  drawMessageBox("Info", "Waiting", 0) ;
-  if (argc == 1) {
-    uint32_t t = my_atoi(argv[0]);
-    while (t > 0 && !break_execute) {
-      chThdSleepMilliseconds(1000);
-      t -= 1;
-    }
-  } else {
-    pause_sweep();
-    resume_once(1) ;
-    while (!is_paused() && !break_execute) {
-      chThdSleepMilliseconds(100);
-    }
-  }
-  redraw_request|= REDRAW_AREA|REDRAW_FREQUENCY;
-//  draw_all(true);  // causes stack overflow
-}
+#ifdef __SD_FILE_BROWSER__
+// The command file of LOAD CMD, see script_run()
+static char            script_file[FF_LFN_BUF + 1];     // empty: no file
+static uint32_t        script_pos;                      // start of the next line
+static virtual_timer_t script_timer;                    // runs during "wait {seconds}" in the file
 
-VNA_SHELL_FUNCTION(cmd_waitscan)
+static void script_timeout(void *arg)
 {
-  (void)argc;
-  (void)argv;
-  uint32_t count = 1;
-  if (argc == 1 && argv[0][0] == '?') {
-    usage_printf("waitscan [{scans}]\r\n");
-    return;
-  }
-  break_execute = false;
+  (void)arg;
+  operation_requested |= OP_CONSOLE;                    // ends the sweep, as the next command of a PC does
+}
+#endif
+
+// Wait for a number of sweeps
+static void wait_scans(uint16_t count)
+{
   pause_sweep();
-//  drawMessageBox("Info", "Waiting", 0) ;
-  if (argc == 1) {
-    count = my_atoi(argv[0]);
-  }
-  resume_once(count) ;
+  resume_once(count);
+#ifdef __SD_FILE_BROWSER__
+  if (IN_SCRIPT)                                        // this is the thread that sweeps, script_run() waits
+    return;
+#endif
+  break_execute = false;
   while (!is_paused() && !break_execute) {
     chThdSleepMilliseconds(100);
   }
   redraw_request|= REDRAW_AREA|REDRAW_FREQUENCY;
 //  draw_all(true);  // causes stack overflow
+}
+
+VNA_SHELL_FUNCTION(cmd_wait)
+{
+  if (argc == 0) {
+    wait_scans(1);
+    return;
+  }
+  if (argv[0][0] == '?') {
+    usage_printf("wait {seconds}\r\n");
+    return;
+  }
+  uint32_t t = my_atoi(argv[0]);
+#ifdef __SD_FILE_BROWSER__
+  if (IN_SCRIPT) {
+    if (t)
+      chVTSet(&script_timer, S2ST(t), script_timeout, NULL);
+    return;
+  }
+#endif
+  break_execute = false;
+  while (t > 0 && !break_execute) {
+    chThdSleepMilliseconds(1000);
+    t -= 1;
+  }
+  redraw_request|= REDRAW_AREA|REDRAW_FREQUENCY;
+}
+
+VNA_SHELL_FUNCTION(cmd_waitscan)
+{
+  if (argc == 1 && argv[0][0] == '?') {
+    usage_printf("waitscan [{scans}]\r\n");
+    return;
+  }
+  wait_scans(argc == 1 ? my_atoi(argv[0]) : 1);
 }
 
 VNA_SHELL_FUNCTION(cmd_repeat)
@@ -3238,6 +3272,15 @@ int parse_line(char *line, char* args[], int max_cnt) {
   return nargs;
 }
 
+static const VNAShellCommand *VNAShell_find(const char *name)
+{
+  const VNAShellCommand *scp;
+  for (scp = commands; scp->sc_name != NULL; scp++)
+    if (get_str_index(scp->sc_name, name) == 0)
+      return scp;
+  return NULL;
+}
+
 const VNAShellCommand *VNAShell_parceLine(char *line){
   // Parse and execute line
   shell_nargs = parse_line(line, shell_args, ARRAY_COUNT(shell_args));
@@ -3245,13 +3288,7 @@ const VNAShellCommand *VNAShell_parceLine(char *line){
     shell_printf("too many arguments, max " define_to_STR(VNA_SHELL_MAX_ARGUMENTS) "" VNA_SHELL_NEWLINE_STR);
     return NULL;
   }
-  if (shell_nargs > 0) {
-    const VNAShellCommand *scp;
-    for (scp = commands; scp->sc_name != NULL; scp++)
-      if (get_str_index(scp->sc_name, shell_args[0]) == 0)
-        return scp;
-  }
-  return NULL;
+  return shell_nargs > 0 ? VNAShell_find(shell_args[0]) : NULL;
 }
 
 //
@@ -3388,14 +3425,61 @@ static void VNAShell_executeLine(char *line)
   shell_printf(VNA_SHELL_PROMPT_STR);
 }
 
-void shell_executeCMDLine(char *line) {
-  // Disable shell output (not allow shell_printf write, but not block other output!!)
-  shell_stream = NULL;
-  const VNAShellCommand *scp = VNAShell_parceLine(line);
-  if (scp && (scp->flags & CMD_RUN_IN_LOAD))
-    scp->sc_function(shell_nargs - 1, &shell_args[1]);
-  PREPARE_STREAM;
+#ifdef __SD_FILE_BROWSER__
+void script_start(const char *name)
+{
+  plot_printf(script_file, sizeof script_file, "%s", name);
+  script_pos = 0;
+  break_execute = false;
 }
+
+// Run the command file up to a wait or its end. Called from the sweep loop, between two sweeps: so the tinySA sweeps
+// and draws during a wait. The file is opened again for every line, the commands use the card and fs_file too.
+static void script_run(void)
+{
+  static char line[128 + 1];
+  const UINT max = sizeof line - 1;
+  while (script_file[0]) {
+    if (!break_execute &&                               // the jog button stops the file
+        ((sweep_mode & SWEEP_ONCE) || chVTIsArmed(&script_timer) || (operation_requested & OP_CONSOLE)))
+      return;                                           // wait, or a console command goes first
+    UINT size = 0;
+    if (!break_execute && f_mount(fs_volume, "", 1) == FR_OK && f_open(fs_file, script_file, FA_READ) == FR_OK) {
+      uint32_t skip = script_pos;                       // the lines before: a file is small, f_lseek() is 0.6 kB of flash
+      while (skip != 0 && f_read(fs_file, line, skip < max ? skip : max, &size) == FR_OK && size != 0)
+        skip -= size;
+      if (skip != 0 || f_read(fs_file, line, max, &size) != FR_OK)
+        size = 0;
+      f_close(fs_file);
+    }
+    if (size == 0) {                                    // the end
+      chVTReset(&script_timer);
+      script_file[0] = 0;
+      return;
+    }
+    line[size] = 0;
+    int i = 0;
+    while (line[i] != 0 && line[i] != '\r' && line[i] != '\n')
+      i++;
+    line[i] = 0;
+    script_pos += i + 1;
+    char *args[VNA_SHELL_MAX_ARGUMENTS + 1];            // not shell_args: a PC can send a command at any moment
+    int nargs = parse_line(line, args, ARRAY_COUNT(args));
+    if (nargs == 0 || nargs > (int)ARRAY_COUNT(args))
+      continue;
+    const VNAShellCommand *scp = VNAShell_find(args[0]);
+    if (scp && (scp->flags & CMD_RUN_IN_LOAD)) {
+      script_thread = chThdGetSelfX();                  // no output to the console
+      scp->sc_function(nargs - 1, &args[1]);
+      script_thread = NULL;
+    }
+    else if (nargs == 2 && strcmp(args[0], "run") == 0)
+      script_start(args[1]);                            // go on with another file
+    if (dirty)
+      settings_changed = true;
+  }
+}
+#endif
 
 #ifdef __SD_CARD_LOAD__
 #ifndef __USE_SD_CARD__

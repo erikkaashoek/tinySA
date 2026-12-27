@@ -985,7 +985,7 @@ extern void clear_marker_cache(void);
 void shell_update_speed(void);
 void shell_reset_console(void);
 int  shell_serial_printf(const char *fmt, ...);
-void shell_executeCMDLine(char *line);
+void script_start(const char *name);      // run a command file from the SD card
 
 // marker
 enum {
