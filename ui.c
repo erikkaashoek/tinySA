@@ -6210,7 +6210,7 @@ static void fetch_numeric_target(uint8_t mode)
 #else
   case KM_10MHZ:
     uistat.freq_value = config.setting_frequency_10mhz;
-    plot_printf(uistat.text, sizeof uistat.text, "%3.6fMHz", uistat.freq_value);
+    plot_printf(uistat.text, sizeof uistat.text, "%.6QHz", uistat.freq_value);
     break;
 #endif
   case KM_EXT_GAIN:

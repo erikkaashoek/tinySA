@@ -16,7 +16,8 @@ cabling. The unit is left with its startup preset. Parts:
   restart   the board, its IF and its default range are recognized at every start
   selftest  the self test, before and after the other parts. Any result but "pass" stops the run, the unit stays on that
             screen: look at selftest.png and find the cause before anything else is done with the unit
-  sd        Ultra with an SD card: saves, reads and loads files, and removes the files it made
+  sd        Ultra with an SD card: saves, reads and loads files, and removes the files it made. With regress.cmd of this
+            folder on the card also a command file (LOAD CMD)
   cal       Ultra with an SD card, only when named: LEVEL CAL, then the config from before it back from the card. If that
             fails, precal.cfg stays on the card: STORAGE > LOAD CONFIG
 
@@ -307,7 +308,7 @@ class Run:
     KEYPADS_BASIC = [
         ("start", "3", 1, 9), ("span", "3", 4, 9), ("ref level", "4 1", 2, 3), ("attenuation", "4 3", 2, 3),
         ("ext gain", "4", 5, 8), ("sweep time", "6", 5, 9), ("trigger interval", "4 6", 7, 8),
-        ("sample rep", "9", 6, 9)]
+        ("sample rep", "9", 6, 9), ("correct frequency", "9 8 9", 8, 9)]
 
     def screens(self):
         (self.out / "screens").mkdir(exist_ok=True)
@@ -525,7 +526,7 @@ class Run:
 
     def sd_clean(self):
         """Removes the files this script made, and what an earlier run left under its own name."""
-        for name in set(self.files(self.NAME + ".*")) | set(self.made.values()):
+        for name in (set(self.files(self.NAME + ".*")) | set(self.made.values())) - {"regress.cmd"}:
             self.u.cmd("sd_delete " + name)
         self.made = {}
 
@@ -566,7 +567,29 @@ class Run:
         u.sync()
         self.sd_clean()
         res["files removed"] = self.files() == before
+        if "regress.cmd" not in before:
+            log("sd: no test/regress.cmd on the card, copy it with USB DISK to test LOAD CMD")
+        elif int(re.search(r"-(\d+)-g", self.version).group(1)) > 407:  # before, a waitscan hung, and the next console
+            res["command file"] = self.sd_script()                      # command crashed the tinySA: not tried
         self.save("sd", res)
+
+    def sd_script(self):
+        """Runs regress.cmd: its marker shows how far it is, the console must answer all the time."""
+        u = self.u
+        self.defaults()
+        u.cmds("sweep 0 100M 101", "marker 1 on", "marker 1 5")
+        self.made["cmd"] = "regress.cmd"
+        self.sd_load(3, "cmd")
+        del self.made["cmd"]
+        start = time.time()
+        times = {}
+        while time.time() < start + 20 and 40 not in times:
+            times.setdefault(int(re.search(r"^1 (\d+) ", u.cmd("marker"), re.M).group(1)), time.time() - start)
+        u.sync()
+        data = [float(x) for x in u.cmd("data 0").split()]
+        ok = [x for x in times if x >= 10] == [10, 20, 30, 40] and u.cmd("sweep") == "29000000 31000000 101"
+        return {"steps": ok, "wait 3 takes 3 s": ok and 2.5 < times[30] - times[20] < 4.5,
+                "a sweep during waitscan": len(data) == 101 and max(data[48:53]) > max(data[:20]) + 20}
 
     # -- LEVEL CAL -------------------------------------------------------------------------------------------------
     def level_cal(self, picture):
@@ -696,6 +719,17 @@ class Run:
 
         u.cmd("caloutput 30")
         res.update(self.scan_zero_span())
+        if self.ultra:
+            res.update(self.wide_step())
+        self.defaults()
+
+        u.cmds("sweep 0 100M 101", "marker 1 on")                   # up to V1.4405 not in the first half step and the
+        right = 0                                                   # last one and a half
+        for f, point in ((200000, 0), (550000, 1), (50200000, 50), (98700000, 99), (100000000, 100), (100600000, 7)):
+            u.cmd("marker 1 7")
+            u.cmd("marker 1 %d" % f)
+            right += re.search(r"^1 (\d+) ", u.cmd("marker"), re.M).group(1) == str(point)
+        res["a marker at every frequency of the sweep"] = right == 6
         self.defaults()
 
         u.raw("menu 10 4" if self.ultra else "menu 9 4")            # the version screen waits for a touch
@@ -706,6 +740,8 @@ class Run:
         self.defaults()
 
         number = int(re.search(r"-(\d+)-g", self.version).group(1))
+        if number > 407:                                            # before, only a touch stopped it: not tried
+            res["a command stops a repeating scanraw"] = self.scanraw_repeat()
         if number >= 377:                                           # before, this wrote outside a table: not tried
             u.cmd("resume")
             u.cmd("selftest 0 99")
@@ -752,6 +788,39 @@ class Run:
         res = dict(zip(("scan after a zero span sweep", "scanraw after a zero span sweep"), signal()))
         self.u.cmd("sweep 0 100M 101")                              # not left at zero span: later scans would suffer
         return res
+
+    def wide_step(self):
+        """A step that needs hundreds of sub steps, as a sweep of 0 to 6 GHz with 50 points has: up to V1.4404 the outer
+        ones were at wrong frequencies. The first point is 20 to 140 MHz, the old firmware measured 73 to 87 MHz of it.
+        Needs a signal at 30 MHz, without it there is no result."""
+        self.u.cmds("sweep 0 100M 101", "attenuate 10", "rbw auto")
+        cal = self.scan(29900000, 30100000, 11).max()
+        wide = self.scan(80000000, 200000000, 2)[0]
+        log("30 MHz: %.1f dBm, in a step of 120 MHz: %.1f dBm" % (cal, wide))
+        self.u.cmd("sweep 0 100M 101")
+        if cal < -60:
+            log("no signal at 30 MHz: no wide step check")
+            return {}
+        return {"a wide step finds a signal at its edge": bool(wide > cal - 6)}
+
+    def scanraw_repeat(self):
+        """`scanraw` with option 2 repeats until something is sent, which must still run as a command."""
+        s = self.u.s
+        s.reset_input_buffer()
+        s.write(b"scanraw 29000000 31000000 101 2\r\n")             # the \n must not stop it
+        buf = b""
+        end = time.time() + 1.5
+        while time.time() < end:
+            buf += s.read(65536)
+        s.write(b"sweep\r")
+        end = time.time() + 5
+        while not re.search(rb"}ch> sweep\r\n\d+ \d+ \d+\r\nch> $", buf) and time.time() < end:
+            buf += s.read(65536)
+        ok = time.time() < end and buf.count(b"}{") > 2
+        if not ok:
+            self.reconnect()
+            self.defaults()
+        return ok
 
     def reconnect(self):
         """Restart the unit and open its console again."""

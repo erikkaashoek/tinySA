@@ -1437,6 +1437,20 @@ VNA_SHELL_FUNCTION(cmd_abort)
     operation_requested = OP_CONSOLE;
 }
 
+// The PC sent something during a repeating scanraw. The shell thread waits for the end of the command, so look in the
+// buffer of the USB, and leave it there: it is the next command.
+static bool console_input(void)
+{
+  input_buffers_queue_t *q = &SDU1.ibqueue;
+  while (q->bcounter) {
+    const uint8_t *p = q->ptr ? q->ptr : q->brdptr + sizeof(size_t);   // ptr is NULL until a new buffer is read
+    if (*p != '\n')
+      return true;
+    ibqGetTimeout(q, TIME_IMMEDIATE);           // the end of the scanraw line
+  }
+  return false;
+}
+
 VNA_SHELL_FUNCTION(cmd_scanraw)
 {
   freq_t start, stop;
@@ -1498,6 +1512,10 @@ again:
     int val = perform(false, i, start +(freq_t)(f_step * i), false) + float_TO_PURE_RSSI(config.ext_zero_level);
     if (operation_requested || ((uint32_t)shell_stream == (uint32_t)&SDU1 && SDU1.config->usbp->state != USB_ACTIVE)) // break on operation in perform
       break;
+    if ((unbuffered & 2) && !abort_enabled && console_input()) {
+      unbuffered = 0;                           // stop repeating
+      break;
+    }
     buf[idx++] = 'x';
     buf[idx++] = (uint8_t)(val & 0xFF);
     buf[idx++] = (uint8_t)((val>>8) & 0xFF);

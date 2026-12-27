@@ -440,7 +440,7 @@ extern float level_range(void);
 extern float channel_power[3];
 extern float channel_power_watt[3];
 extern const char * const unit_string[];
-extern uint16_t vbwSteps;
+extern uint32_t vbwSteps;
 #ifdef __ULTRA__
 extern freq_t ultra_start;
 //extern bool ultra;
@@ -985,7 +985,7 @@ extern void clear_marker_cache(void);
 void shell_update_speed(void);
 void shell_reset_console(void);
 int  shell_serial_printf(const char *fmt, ...);
-void shell_executeCMDLine(char *line);
+void script_start(const char *name);      // run a command file from the SD card
 
 // marker
 enum {
