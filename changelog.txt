@@ -10,7 +10,6 @@ V1.4404 2026-12-25 For all tinySA models
 - STORAGE > LOAD CMD: a PC program that sends a command while a command file runs no longer crashes the tinySA (Ultra only)
 - Generator: "output off" and other settings from the console now also work when the sweep is paused, the signal stayed on
 - Console: a repeating "scanraw" (option 2 or 3) now stops when the PC sends something, before only a touch of the screen stopped it
-- CORRECT FREQUENCY: the keypad now shows the stored frequency, it showed a wrong number (tinySA basic only)
 - PRESET > LOAD DEFAULTS now also switches LISTEN and the BEEP of the trigger off. With LISTEN on the tinySA does not sweep, so it seemed to hang
 - Console: "scan" and "scanraw" now measure the requested frequencies when the tinySA is in zero span. They measured every point at the start frequency, so a PC program got a wrong spectrum
 - LEVEL CAL now stops with "Signal level incorrect" when a 30 MHz signal from another source is connected instead of CAL. It completed, and levels above 2.4 GHz could then be up to 10 dB wrong (Ultra only)
