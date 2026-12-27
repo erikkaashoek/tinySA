@@ -347,6 +347,8 @@ static THD_FUNCTION(Thread1, arg)
         sweep_mode = SWEEP_ENABLE;              // sweeping again when the APPLY menu is left
         pulse_cal_run();
 #endif
+      } else if (dirty && MODE_OUTPUT(setting.mode)) {
+        perform(false, 0, getFrequency(0), false);  // a paused generator: no sweep, no modulation, but output off works
       } else {
 //      if (setting.mode != -1)
         __WFI();
