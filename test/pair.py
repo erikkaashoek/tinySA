@@ -108,6 +108,13 @@ class Pair:
             time.sleep(0.5)
             ok += self.peak(self.ref, 100 * M, 1, 5000) < -80
         res["output off right after another command works, of 5"] = ok
+        self.dut.u.cmds("output on", "resume")
+        time.sleep(0.5)
+        on = self.peak(self.ref, 100 * M, 1, 5000)
+        self.dut.u.cmds("pause", "output off")
+        time.sleep(0.5)
+        res["output off works while paused"] = on > -30 and self.peak(self.ref, 100 * M, 1, 5000) < -80
+        self.dut.u.cmds("output on", "resume")
         return res
 
     def high(self):
