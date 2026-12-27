@@ -5,6 +5,12 @@ V1.4404 2026-12-25 For all tinySA models
 - MEASURE > CHANNEL POWER and SNR: the minus sign of the levels is now on the screen (tinySA basic only)
 - Generator: FM is now on the set frequency after a console scan, it could be 160 or 320 kHz too low (tinySA basic only)
 - Console: a command sent directly after another one is no longer ignored, for example "output off" after "level" left the output on (tinySA basic only)
+- MARKER: a marker can now be set to every frequency of the sweep. A frequency close to the start or the end of the sweep was ignored, most often with few SWEEP POINTS
+- STORAGE > LOAD CMD: "wait" and "waitscan" in a command file now work, the tinySA hung until a restart. The tinySA sweeps and shows the trace during the wait, and the jog button stops the file (Ultra only)
+- STORAGE > LOAD CMD: a PC program that sends a command while a command file runs no longer crashes the tinySA (Ultra only)
+- Generator: "output off" and other settings from the console now also work when the sweep is paused, the signal stayed on
+- Console: a repeating "scanraw" (option 2 or 3) now stops when the PC sends something, before only a touch of the screen stopped it
+- CORRECT FREQUENCY: the keypad now shows the stored frequency, it showed a wrong number (tinySA basic only)
 - PRESET > LOAD DEFAULTS now also switches LISTEN and the BEEP of the trigger off. With LISTEN on the tinySA does not sweep, so it seemed to hang
 - Console: "scan" and "scanraw" now measure the requested frequencies when the tinySA is in zero span. They measured every point at the start frequency, so a PC program got a wrong spectrum
 - LEVEL CAL now stops with "Signal level incorrect" when a 30 MHz signal from another source is connected instead of CAL. It completed, and levels above 2.4 GHz could then be up to 10 dB wrong (Ultra only)
