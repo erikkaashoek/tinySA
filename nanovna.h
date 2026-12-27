@@ -440,7 +440,7 @@ extern float level_range(void);
 extern float channel_power[3];
 extern float channel_power_watt[3];
 extern const char * const unit_string[];
-extern uint16_t vbwSteps;
+extern uint32_t vbwSteps;
 #ifdef __ULTRA__
 extern freq_t ultra_start;
 //extern bool ultra;

@@ -68,7 +68,7 @@ setting_t setting;
 
 uint16_t actual_rbw_x10 = 0;
 freq_t frequency_step_x10 = 0;
-uint16_t vbwSteps = 1;
+uint32_t vbwSteps = 1;          // more than 65535 for a few points over GHz with a small RBW
 freq_t minFreq = 0;
 freq_t maxFreq = 520000000;
 static float prev_output_level_dBm = MIN_RSSI_VALUE;  // cached output level to reduce redundant hardware writes
@@ -4438,11 +4438,11 @@ modulation_again:
 	int offs_div10 = (t - (local_vbw_steps >> 1)) * 100;    // steps of x10 * settings.
       if ((local_vbw_steps & 1) == 0)                           // Uneven steps, center
         offs_div10+= 50;                              // Even, shift half step
-      int offs = (offs_div10 * (int32_t)frequency_step_x10 )/ local_vbw_steps;
+      int64_t offs = ((int64_t)offs_div10 * (int32_t)frequency_step_x10) / local_vbw_steps; // product does not fit 32 bits for a large step and a small RBW
  //     if (setting.step_delay_mode == SD_PRECISE)
  //       offs>>=1;                                        // steps of a quarter rbw
  //     if (lf > -offs)                                   // No negative frequencies
-      if (offs >= 0 || lf > (unsigned int)(-offs))
+      if (offs >= 0 || lf > (freq_t)(-offs))
         lf += offs;
 //        if (lf > MAX_LO_FREQ)
 //          lf = 0;
