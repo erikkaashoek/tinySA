@@ -810,20 +810,24 @@ void fwu_draw_screen(const fw_header_t *hdr) {
   ili9341_bulk_finish();
 }
 
+// Fresh copy of the CCM code from flash, also after a decoder has used that RAM (app.c)
+void fwu_load_code(void) {
+  extern uint32_t __ram4_init_text__[], __ram4_init__[], __ram4_clear__[];
+  for (uint32_t *d = __ram4_init__, *s = __ram4_init_text__; d < __ram4_clear__; )
+    *d++ = *s++;
+  FWU_DSB();
+  FWU_ISB();
+}
+
 // Program the image prepared by fwu_prepare() and reset, never returns
 void fwu_start(void) {
-  extern uint32_t __ram4_init_text__[], __ram4_init__[], __ram4_clear__[];
   ili9341_bulk_finish();
   set_SPI_mode(SPI_MODE_SD_CARD);
   usbDisconnectBus(&USBD1);             // the PC sees the tinySA leave instead of a hanging port
   chThdSleepMilliseconds(100);
   adc_stop_analog_watchdog();           // stop the touch ADC
   __disable_irq();
-  // Fresh copy of the CCM code from flash
-  for (uint32_t *d = __ram4_init__, *s = __ram4_init_text__; d < __ram4_clear__; )
-    *d++ = *s++;
-  FWU_DSB();
-  FWU_ISB();
+  fwu_load_code();
   fwu_run();
 }
 

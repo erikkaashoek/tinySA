@@ -73,9 +73,23 @@ static bool compare_ext(const char *name, const char *ext) {
   return j == 0 ? false : strcmpi(&name[j], ext); // Compare text after '.' and ext
 }
 
+// The apps (app.c) are in a tree of folders, all other files in the root
+#ifdef __APPS__
+#define BROWSER_APPS    (keypad_mode == FMT_APP_FILE)
+#define BROWSER_PATH    (BROWSER_APPS ? app_file : "")
+#define BROWSER_UP      (BROWSER_APPS && strchr(app_file, '/'))   // the first button is .., back to the folder above
+#else
+#define BROWSER_APPS    false
+#define BROWSER_PATH    ""
+#define BROWSER_UP      false
+#endif
+
 static FRESULT sd_findnext(DIR* dp, FILINFO* fno) {
   while (f_readdir(dp, fno) == FR_OK && fno->fname[0]) {
-    if (fno->fattrib & AM_DIR) continue;
+    if (fno->fattrib & AM_DIR) {
+      if (BROWSER_APPS) return FR_OK;
+      continue;
+    }
     if (compare_ext(fno->fname, dp->pat)) return FR_OK;
 //#if FF_USE_LFN && FF_USE_FIND == 2
 //    if (compare_ext(fno->altname, dp->pat)) return FR_OK;
@@ -96,12 +110,24 @@ static void browser_open_file(int sel) {
   int cnt;
   if ((uint16_t)sel >= file_count) return;
   if (f_mount(fs_volume, "", 1) != FR_OK) return;
+#ifdef __APPS__
+  if (BROWSER_UP && sel-- == 0) {*strrchr(app_file, '/') = 0; return;}
+#endif
 repeat:
   cnt = sel;
-  if (sd_open_dir(&dj, "", file_ext[keypad_mode]) != FR_OK) return;  // open dir
+  if (sd_open_dir(&dj, BROWSER_PATH, file_ext[keypad_mode]) != FR_OK) return;  // open dir
   while (sd_findnext(&dj, &fno) == FR_OK && cnt != 0) cnt--;         // skip cnt files
   f_closedir(&dj);
   if (cnt != 0) return;
+#ifdef __APPS__
+  // A folder opens, the sweep loop starts an app
+  if (BROWSER_APPS) {
+    int n = strlen(app_file);
+    plot_printf(app_file + n, sizeof app_file - n, "/%s", fno.fname);
+    if (!(fno.fattrib & AM_DIR)) app_request(0, false);
+    return;
+  }
+#endif
 
   // Delete file if in delete mode
   if (sel_mode == 1) {f_unlink(fno.fname); return;}
@@ -382,21 +408,31 @@ finish:
 }
 
 static void browser_draw_buttons(void) {
-  browser_draw_button(FILE_BUTTON_DEL, "DEL");
-  browser_draw_button(FILE_BUTTON_REN, "REN");
+  browser_draw_button(FILE_BUTTON_DEL, BROWSER_APPS ? "" : "DEL");
+  browser_draw_button(FILE_BUTTON_REN, BROWSER_APPS ? "" : "REN");
   browser_draw_button(FILE_BUTTON_LEFT,  "<");
   browser_draw_button(FILE_BUTTON_RIGHT, ">");
   browser_draw_button(FILE_BUTTON_EXIT,  "X");
+}
+
+// The menu of an output mode is a form, it stays open
+static void browser_exit(void) {
+  if (current_menu_is_form())
+    ui_mode_menu();
+  else
+    ui_mode_normal();
 }
 
 static void browser_draw_page(int page) {
   FILINFO fno;
   DIR dj;
   // Mount SD card and open directory
-  if (f_mount(fs_volume, "", 1) != FR_OK ||
-      sd_open_dir(&dj, "", file_ext[keypad_mode]) != FR_OK) {
-    drawMessageBox("ERROR", "NO CARD", 2000);
-    ui_mode_normal();
+  FRESULT res = f_mount(fs_volume, "", 1);
+  if (res == FR_OK)
+    res = sd_open_dir(&dj, BROWSER_PATH, file_ext[keypad_mode]);
+  if (res != FR_OK) {
+    drawMessageBox("ERROR", BROWSER_APPS && res == FR_NO_PATH ? "NO FOLDER APPS" : "NO CARD", 2000);
+    browser_exit();
     return;
   }
   // Draw Browser UI
@@ -405,8 +441,22 @@ static void browser_draw_page(int page) {
   ili9341_set_background(LCD_MENU_COLOR);
   ili9341_clear_screen();
   lcd_set_font(FONT_NORMAL);
+#ifdef __APPS__
+  if (BROWSER_UP) {
+    if (start_file == 0) browser_draw_button(FILE_BUTTON_FILE, "..");
+    cnt++;
+  }
+#endif
   while (sd_findnext(&dj, &fno) == FR_OK) {
     if (cnt >= start_file && cnt < (start_file + FILES_PER_PAGE)) {
+#ifdef __APPS__
+      if (fno.fattrib & AM_DIR) {
+        fno.fname[FF_LFN_BUF - 1] = 0;
+        strcat(fno.fname, "/");
+      }
+      else if (BROWSER_APPS)
+        fno.fname[strlen(fno.fname) - 4] = 0;     // no .app, longer names fit
+#endif
       //uint16_t sec = ((fno.ftime<<1)  & 0x3F);
       //uint16_t min = ((fno.ftime>>5)  & 0x3F);
       //uint16_t h   = ((fno.ftime>>11) & 0x1F);
@@ -443,10 +493,11 @@ static void browser_key_press(int key) {
         browser_draw_page(current_page);
     break;
     case FILE_BUTTON_EXIT:  //Exit
-      ui_mode_normal();
+      browser_exit();
     break;
     case FILE_BUTTON_DEL:   // Toggle delete mode (1) or rename mode (2)
     case FILE_BUTTON_REN:
+      if (BROWSER_APPS) break;
       key = key - FILE_BUTTON_DEL + 1;
       sel_mode = sel_mode == key ? 0 : key;
       browser_draw_buttons();
@@ -461,14 +512,18 @@ static void browser_key_press(int key) {
         return;
       }
     }
-      if (sel_mode) {
+#ifdef __APPS__
+      if (app_running) return;            // the sweep loop runs it and leaves the browser
+#endif
+      if (BROWSER_APPS) current_page = 1; // another folder
+      if (sel_mode || BROWSER_APPS) {
         file_count = 0;     // Reeset file count (recalculate on draw page)
         selection = -1;     // Reset delection
         sel_mode = 0;       // Exit file delete mode
         browser_draw_page(current_page);
         return;
       }
-      ui_mode_normal(); // Exit
+      browser_exit(); // Exit
     break;
   }
 }
@@ -533,5 +588,8 @@ static UI_FUNCTION_CALLBACK(menu_sdcard_browse_cb) {
   file_count = 0;
   selection = -1;
   sel_mode = 0;
+#ifdef __APPS__
+  strcpy(app_file, MODE_OUTPUT(setting.mode) ? "APPS/EMULATE" : "APPS");
+#endif
   browser_draw_page(current_page);
 }

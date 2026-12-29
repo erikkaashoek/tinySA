@@ -123,6 +123,7 @@
 #define __EXT_TRIGGER__           // Trigger EXTERNAL: a rising edge on the audio jack (PA4, EXTI4) starts each sweep
 #define __PULSE_CAL__             // PULSE CAL: the TCXO against pulses of a known period on the audio jack (pulse_cal.c)
 #define __UI_OFF__                // ui off: no LCD drawing while a PC is in control, a touch gives the UI back
+#define __APPS__                  // Decoders and emulators for the Si4468 as files on the SD card (app.c)
 // #define DIRECT_CORRECTION        // Not enough space for config in one flash page.
 #define DB_PER_DEGREE_BELOW               0.056
 #define DB_PER_DEGREE_ABOVE               0.069
@@ -1947,6 +1948,13 @@ typedef struct {
  */
 int parse_line(char *line, char* args[], int max_cnt);
 int plot_printf(char *str, int, const char *fmt, ...);
+#ifdef __APPS__
+// Decoders and emulators from the SD card (app.c)
+extern volatile bool app_running;           // or requested: the sweep loop starts it
+void app_run(void);
+void app_console_start(const char *name, freq_t freq);
+void shell_write(const char *text);
+#endif
 #define PULSE do { palClearPad(GPIOC, GPIOC_LED); palSetPad(GPIOC, GPIOC_LED);} while(0)
 //extern int setting_attenuate;
 //extern int settingPowerCal;
@@ -2092,6 +2100,11 @@ extern void SI4463_burst_stop(void);
 #endif
 #ifdef __PULSE_CAL__
 extern void SI4463_clock_on_gpio1(int on);
+#endif
+#ifdef __APPS__
+extern int SI4463_band;
+extern void SI4463_fifo_read(void *buf, uint8_t len);
+extern void SI4463_fifo_write(const void *buf, uint8_t len);
 #endif
 extern int16_t SI4463_noise_correction_x10;
 void switch_SI4463_RSSI_correction(bool);

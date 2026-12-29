@@ -1213,7 +1213,7 @@ bool SI4463_offset_changed = false;
 int SI4463_offset_value = 0;
 uint8_t SI4463_rbw_selected = 0;
 
-static int SI4463_band = -1;
+int SI4463_band = -1;
 //static freq_t SI4463_prev_freq = 0;
 //static float SI4463_step_size = 100;        // Will be recalculated once used
 static uint8_t SI4463_channel = 0;
@@ -1456,6 +1456,36 @@ read_again:
   SI_CS_HIGH;
   return 0;
 }
+
+#ifdef __APPS__
+// The packet FIFO, no CTS needed
+static void SI4463_fifo_start(uint8_t cmd)
+{
+  set_SPI_mode(SPI_MODE_SI);
+  SI_CS_LOW;
+  shiftOut(cmd);
+  while (SPI_RX_IS_NOT_EMPTY(SI4432_SPI))
+    (void)SPI_READ_8BIT(SI4432_SPI);        // remove lingering bytes from the SPI RX buffer
+}
+
+void SI4463_fifo_read(void *buf, uint8_t len)
+{
+  uint8_t *p = buf;
+  SI4463_fifo_start(SI446X_CMD_READ_RX_FIFO);
+  while (len--)
+    *p++ = shiftIn();
+  SI_CS_HIGH;
+}
+
+void SI4463_fifo_write(const void *buf, uint8_t len)
+{
+  const uint8_t *p = buf;
+  SI4463_fifo_start(SI446X_CMD_WRITE_TX_FIFO);
+  while (len--)
+    shiftOut(*p++);
+  SI_CS_HIGH;
+}
+#endif
 
 #ifdef notused
 static void SI4463_set_properties(uint16_t prop, void* values, uint8_t len)

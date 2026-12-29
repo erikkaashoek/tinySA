@@ -80,6 +80,7 @@ uint32_t fwu_image_crc(void);                // CRC32 of the prepared image
 uint32_t fwu_extent_count(void);             // number of contiguous sector runs of the prepared image
 bool fwu_card_byte_addressing(void);         // prepared card uses byte addresses (SDSC)
 uint32_t fwu_running_crc(void);              // CRC32 of the running firmware image
+void fwu_load_code(void);                    // the update code in the CCM RAM again, after another use of that RAM
 void fwu_draw_screen(const fw_header_t *hdr); // update screen, before fwu_start()
 void fwu_start(void) __attribute__((noreturn));  // program the prepared image and reset
 
