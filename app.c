@@ -265,6 +265,7 @@ static void app_tune(void)
   setting.mixer_output = true;                        // never the output of the LO chip
   setting.frequency_step = 0;                         // a wide sweep tunes in sub-steps: that would leave it off frequency
   setting.step_delay_mode = SD_NORMAL;                // SD_FAST tunes with the offset register
+  setting.rbw_x10 = 10;                               // with a wide one the LO may be some kHz off, see LO_IF_correction()
   if (setting.mode == M_LOW) {
     setting.extra_lna = true;
     setting.attenuate_x2 = 0;
