@@ -429,6 +429,10 @@ static THD_FUNCTION(Thread1, arg)
     }
 #endif // __USE_RTC__
 
+#ifdef __LIMITS__
+    if (dirty && (sweep_mode & SWEEP_ENABLE))
+      limits_update();                      // a TABLE trace follows a new frequency range at once, not after the sweep
+#endif
     // plot trace and other indications as raster
     draw_all(completed);  // flush markmap only if scan completed to prevent
                           // remaining traces
