@@ -6452,7 +6452,8 @@ set_numeric_value(void)
     break;
 #ifdef __APPS__
   case KM_APP_FREQ:
-    app_freq = uistat.freq_value;
+    if (uistat.freq_value)              // only a unit entered: no change
+      app_freq = uistat.freq_value;
     break;
 #endif
   case KM_DIRECT_START:

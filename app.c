@@ -14,6 +14,8 @@
  * The app decodes with the packet hardware of the Si4468: FSK packets with their sync word, or OOK as a continuous
  * stream of samples through the FIFO. The normal tuning code of the sweep (perform()) brings the signal to the Si4468,
  * then the app loads its own modem settings. A reset of the Si4468 ends all that, and the saved settings return.
+ *
+ * An app with APP_CALLS (the survey) can run the others: with the radio, or with a signal that it recorded.
  */
 #include "app.h"
 #include "si446x_cmd.h"
@@ -21,15 +23,17 @@
 
 #define APP_HEADER    ((app_header_t *)0x10000000)    // ram4 of the linker script, over the code of fw_update.c: app_run()
 #define APP_MAX_SIZE  0x2000                          // puts that back
+#define APP_MAX_DATA  0x0C00                          // more in the file: with a last block of 1 KB it still fits in the work RAM
 #define APP_LIST_Y    20
 #define APP_LINE_H    15
 #define APP_BUTTON_H  30
 #define APP_LINES     ((LCD_HEIGHT - APP_BUTTON_H - APP_LIST_Y) / APP_LINE_H)
+#define APP_TRACES    "APPS/traces.tmp"
 
 extern uint8_t __heap_base__[], __heap_end__[];       // free RAM: the saved settings, the rest is for the app
 #define APP_SAVED     ((setting_t *)__heap_base__)
 
-enum { APP_START, APP_STOP, APP_FREQ, APP_PATH, APP_CLEAR };  // what ended the app, from APP_STOP in the order of the buttons
+enum { APP_START, APP_STOP, APP_FREQ, APP_PATH, APP_CLEAR, APP_OTHER };  // what ended the app, from APP_STOP in the order of the buttons
 enum { APP_AUTO, APP_DIRECT, APP_MIXER };             // input path
 
 volatile bool app_running;                            // or requested: the sweep loop starts it
@@ -37,6 +41,10 @@ static char    app_file[64];                          // path of the app, in the
 static freq_t  app_freq;
 static uint8_t app_action, app_path, app_band, app_line;
 static bool    app_console;                           // started from the console: the lines go there too
+static uint8_t app_flags, app_key;                    // of the app that the user started, and what was touched
+static app_call_t *app_call, *app_sub;                // asked for, and running: another app in its place
+static uint32_t app_end;                              // when that one ends, ms
+static uint16_t app_text;                             // bytes in app_sub->text
 
 //------------------------------------------- services for the app ------------------------------------------------------
 
@@ -119,7 +127,7 @@ static int app_rssi(void)
   return (d[3] ? d[3] : d[2]) / 2 - 150;              // latched or current, with the LNA
 }
 
-static uint32_t app_ms(void) { return ST2MS(chVTGetSystemTimeX()); }
+static uint32_t app_ms(void) { return chVTGetSystemTimeX() / (CH_CFG_ST_FREQUENCY / 1000); }   // ST2MS() overflows after 7 minutes
 static void app_sleep(uint32_t ms) { chThdSleepMilliseconds(ms); }
 
 static void app_clear(void)
@@ -129,20 +137,53 @@ static void app_clear(void)
   app_line = 0;
 }
 
-// A line on the screen. After the last line it goes on at the top, an empty line follows the newest
-static void app_print(const char *text)
+static void app_show(int row, int x, const char *text, int fg, int bg)
 {
-  const int y = APP_LIST_Y + app_line * APP_LINE_H;
-  if (++app_line >= APP_LINES)
-    app_line = 0;
-  ili9341_set_foreground(LCD_FG_COLOR);
-  ili9341_set_background(LCD_BG_COLOR);
-  ili9341_fill(0, y, LCD_WIDTH, app_line ? 2 * APP_LINE_H : APP_LINE_H);
-  ili9341_drawstring_7x13(text, 4, y);
-  if (app_console) {
+  if (row >= 0) {
+    const int y = APP_LIST_Y + row * APP_LINE_H;
+    ili9341_set_foreground(fg);
+    ili9341_set_background(bg);
+    ili9341_fill(x, y, LCD_WIDTH - x, APP_LINE_H);
+    x += 4;
+    int end = x;
+    for (const char *t = text; *t; t++)
+      end += bFONT_GET_WIDTH(*t);
+    if (end <= LCD_WIDTH)
+      ili9341_drawstring_7x13(text, x, y);
+    else
+      ili9341_drawstring(text, x, y + 2);             // a long line fits in the small font
+  } else if (app_console) {
     shell_write(text);
     shell_write("\r\n");
   }
+}
+
+// A line on the screen, with the time when something is received. It starts with a space when it belongs to the line before.
+// After the last line it goes on at the top, an empty line follows the newest
+static void app_print(const char *text)
+{
+  if (app_sub) {                                      // for the app that called this one
+    const int n = strlen(text) + 1;
+    if (app_text + n < app_sub->text_size) {
+      memcpy(app_sub->text + app_text, text, n);
+      app_sub->text[app_text += n] = 0;
+    }
+    return;
+  }
+  int x = 0;
+  if (*text != ' ' && !(app_flags & APP_TX)) {
+    char time[8];
+    const uint32_t tr = rtc_get_tr_bin();
+    plot_printf(time, sizeof time, "%02d:%02d", tr >> 16, (tr >> 8) & 0xFF);
+    app_show(app_line, 0, time, LCD_TRACE_2_COLOR, LCD_BG_COLOR);
+    x = 5 * bFONT_WIDTH + 1;
+  }
+  app_show(app_line, x, text, LCD_FG_COLOR, LCD_BG_COLOR);
+  if (++app_line >= APP_LINES)
+    app_line = 0;
+  else
+    app_show(app_line, 0, "", LCD_FG_COLOR, LCD_BG_COLOR);
+  app_show(-1, 0, text, 0, 0);
 }
 
 static bool app_stop(void)
@@ -165,56 +206,150 @@ static bool app_stop(void)
       touch_wait_release();
       if (y >= LCD_HEIGHT - APP_BUTTON_H) {
         const int button = APP_STOP + x / (LCD_WIDTH / 4);
-        if (button == APP_CLEAR)
+        if ((app_flags & APP_CALLS) && button != APP_STOP)
+          app_key = button - APP_STOP;
+        else if (button == APP_CLEAR)
           app_clear();
         else if (button != APP_PATH || !(APP_HEADER->flags & APP_TX))
           app_action = button;
-      }
+      } else
+        app_key = 4 + (y < APP_LIST_Y ? 0 : (y - APP_LIST_Y) / APP_LINE_H);
     }
-    touch_start_watchdog();
   }
-  return app_action != APP_START;
+  touch_start_watchdog();                             // always: the keypad stops it, too
+  return app_action != APP_START || (app_sub && !app_sub->rec && (app_key || (int32_t)(app_ms() - app_end) > 0));
+}
+
+static int app_get_key(void)
+{
+  const int key = app_key;
+  app_key = 0;
+  return key;
+}
+
+static void app_do_call(app_call_t *call) { app_call = call; }
+static uint32_t app_get_freq(void) { return app_freq; }
+
+// Reads or writes a whole file of the SD card, or adds to it (2): the number of bytes. The card uses DMA: buf is not in the CCM RAM
+static int app_card(const char *file, void *buf, int size, int write)
+{
+  UINT n = 0;
+  if (f_mount(fs_volume, "", 1) == FR_OK && f_open(fs_file, file, write > 1 ? FA_OPEN_APPEND | FA_WRITE : write ? FA_CREATE_ALWAYS | FA_WRITE : FA_READ) == FR_OK) {
+    if (write)
+      f_write(fs_file, buf, size, &n);
+    else
+      f_read(fs_file, buf, size, &n);
+    f_close(fs_file);
+  }
+  return n;
 }
 
 static const app_host_t app_host = {
   app_api, app_config, app_rx, app_fifo_rx, SI4463_fifo_read, app_tx, app_fifo_tx, SI4463_fifo_write, app_rssi,
-  app_ms, app_stop, app_sleep, app_print, plot_printf, APP_SAVED + 1, __heap_end__
+  app_ms, app_stop, app_sleep, app_print, plot_printf, APP_SAVED + 1, __heap_end__,
+  measured, measured + 1, app_do_call, app_show, app_get_key, app_card, rtc_get_FAT,
+  app_get_freq
+};
+
+//------------------------------------------- a recording in the place of the radio -------------------------------------
+// The time is that of the recording, with some silence before and behind it: the app waits for nothing and misses nothing
+
+#define REC_LEAD  10                                  // ms before it
+#define REC_TAIL  60                                  // and behind it
+static uint32_t rec_us;                               // the time
+static uint32_t rec_at;                               // the next byte for the app
+
+// Where sample s of the app is in the recording, less than 0: not in it
+static int rec_place(int s)
+{
+  s -= app_sub->app_rate * REC_LEAD / 10;
+  if (s < 0)
+    return s;
+  s = s * app_sub->rate / app_sub->app_rate;
+  return s < app_sub->size * 8 ? s : -1;
+}
+
+static uint32_t rec_now(void) { return rec_us * app_sub->app_rate / 80000; }      // the byte that the radio would write
+static void rec_rx(uint16_t len) { (void)len; rec_at = rec_now(); }
+static void rec_sleep(uint32_t ms) { rec_us += ms * 1000; }
+static uint32_t rec_ms(void) { return 100000 + rec_us / 1000; }                   // not 0: nothing happened a second ago
+static void rec_config(const uint8_t *t) { (void)t; }
+
+static int rec_fifo_rx(void)
+{
+  rec_us += 20;
+  const int n = rec_now() - rec_at;
+  return n > 64 ? 64 : n;
+}
+
+static void rec_fifo_read(void *buf, uint8_t n)
+{
+  for (uint8_t *b = buf; n--; rec_at++, b++)
+    for (int i = 0; i < 8; i++) {
+      const int s = rec_place(rec_at * 8 + i);
+      *b = *b << 1 | (s >= 0 && (app_sub->rec[s >> 3] >> (~s & 7) & 1));
+    }
+}
+
+static int rec_rssi(void)
+{
+  const int s = rec_place(rec_at * 8);
+  return app_sub->level[s < 0 ? 0 : s / (8 * APP_LEVEL)];
+}
+
+static int rec_api(void *cmd, uint8_t len, void *reply, uint8_t reply_len)
+{
+  (void)cmd; (void)len;
+  memset(reply, 0, reply_len);
+  return 0;
+}
+
+static bool rec_stop(void)
+{
+  return app_stop() || rec_us > (REC_LEAD + REC_TAIL) * 1000 + app_sub->size * 80000u / app_sub->rate;
+}
+
+static const app_host_t rec_host = {
+  .api = rec_api, .config = rec_config, .rx = rec_rx, .fifo_rx = rec_fifo_rx, .fifo_read = rec_fifo_read, .rssi = rec_rssi,
+  .ms = rec_ms, .stop = rec_stop, .sleep = rec_sleep, .print = app_print, .format = plot_printf,
+  .work = APP_SAVED + 1, .work_end = __heap_end__,
+  .keep = measured, .keep_end = measured + 1, .card = app_card, .clock = rtc_get_FAT, .freq = app_get_freq    // for Survey save
 };
 
 //------------------------------------------- load, tune and run -------------------------------------------------------
 
-// Every start loads the file: a run changes the variables of the app. Through spi_buffer, the SD card reads with DMA
-static const char *app_load(void)
+// Every start loads the file: a run changes the variables of the app. Through spi_buffer, the SD card reads with DMA.
+// What follows the program goes to the start of the work RAM
+static const char *app_load(const char *file)
 {
-  app_header_t *h = APP_HEADER;
-  uint8_t *p = (uint8_t *)h;
-  UINT size;
-  if (f_mount(fs_volume, "", 1) != FR_OK || f_open(fs_file, app_file, FA_READ) != FR_OK)
+  app_header_t *h = APP_HEADER, *first = (app_header_t *)spi_buffer;
+  uint32_t n = 0, size = 0, crc = 0, c = ~0;
+  UINT count;
+  if (f_mount(fs_volume, "", 1) != FR_OK || f_open(fs_file, file, FA_READ) != FR_OK)
     return "File not found";
-  h->magic = 0;                                       // an empty file does not run the previous app
-  while (p <(uint8_t *)h + APP_MAX_SIZE && f_read(fs_file, spi_buffer, 1024, &size) == FR_OK && size) {
-    memcpy(p, spi_buffer, size);
-    p += size;
-  }
-  f_close(fs_file);
-  uint32_t crc = h->crc, c = crc;                     // no app: ~c is never crc
-  h->crc = 0;
-  if (h->magic == APP_MAGIC && h->size == (uint32_t)(p - (uint8_t *)h) && h->end <= (uint32_t)h + APP_MAX_SIZE)
-  {
-    c = ~0;
-    for (uint8_t *b = (uint8_t *)h; b < p; b++) {
+  while (n < size + APP_MAX_DATA && f_read(fs_file, spi_buffer, 1024, &count) == FR_OK && count) {
+    if (n == 0) {
+      size = first->size;
+      if (first->magic != APP_MAGIC || size > APP_MAX_SIZE || first->end > (uint32_t)h + APP_MAX_SIZE)
+        break;
+      crc = first->crc;
+      first->crc = 0;
+    }
+    for (uint8_t *b = (uint8_t *)spi_buffer; count--; n++) {
       c ^= *b;
+      *(n < size ? (uint8_t *)h + n : (uint8_t *)(APP_SAVED + 1) + n - size) = *b++;
       for (int i = 0; i < 8; i++)
         c = c >> 1 ^ (c & 1 ? 0xEDB88320 : 0);
     }
   }
-  if (~c != crc)
+  f_close(fs_file);
+  if (n < sizeof(app_header_t) || n < size || ~c != crc)
     return "Not an app, or damaged";
   if (h->abi > APP_ABI)
     return "Needs newer firmware";
   if (setting.mode != (h->flags & APP_TX ? M_GENLOW : M_LOW))
     return h->flags & APP_TX ? "Needs the mode LOW OUTPUT" : "Needs the mode LOW INPUT";
-  while (p < (uint8_t *)h->end)
+  for (uint8_t *p = (uint8_t *)h + size; p < (uint8_t *)h->end; )
     *p++ = 0;
   return NULL;
 }
@@ -261,6 +396,7 @@ static void app_tune(void)
   setting.spur_removal = S_OFF;
   setting.modulation = MO_NONE;
   setting.level_sweep = 0;
+  memset(setting.average, AV_OFF, sizeof setting.average);     // AV_TABLE writes to the memory of the traces
   setting.mute = false;
   setting.mixer_output = true;                        // never the output of the LO chip
   setting.frequency_step = 0;                         // a wide sweep tunes in sub-steps: that would leave it off frequency
@@ -284,7 +420,8 @@ static void app_draw(void)
   static const char * const path[] = {"PATH: AUTO", "PATH: DIRECT", "PATH: MIXER"};
   const app_header_t *h = APP_HEADER;
   const bool tx = h->flags & APP_TX;
-  const char *text[] = {"STOP", "FREQ", tx ? "" : path[app_path], "CLEAR"};
+  const bool calls = app_flags & APP_CALLS;
+  const char *text[] = {"STOP", calls ? "VIEW" : "FREQ", calls ? "PAGE" : tx ? "" : path[app_path], calls ? "START" : "CLEAR"};
   ui_button_t b = {.bg = LCD_MENU_COLOR, .fg = LCD_MENU_TEXT_COLOR, .border = BUTTON_BORDER_RISE | 2};
   for (int i = 0, x = 0; i < 4; i++, x += LCD_WIDTH / 4) {
     draw_button(x, LCD_HEIGHT - APP_BUTTON_H, LCD_WIDTH / 4, APP_BUTTON_H, &b);
@@ -319,18 +456,65 @@ void app_console_start(const char *name, freq_t freq)
   app_request(freq, true);
 }
 
+// The app of the user ran, and may want others to run. Each time it starts again behind them. NULL, or an error
+static const char *app_calls(void)
+{
+  const char *error = NULL;
+  while (app_call && !error) {
+    app_call_t *c = app_call;
+    app_call = NULL;
+    if (c->freq)
+      app_freq = c->freq;
+    if (!c->ms && !c->rec && c->file[0]) {            // it takes over
+      strcpy(app_file, c->file);
+      app_action = APP_OTHER;
+      break;
+    }
+    if (c->freq)
+      app_tune();
+    if (c->file[0]) {
+      c->text[0] = app_text = rec_us = 0;
+      if (app_load(c->file) == NULL) {
+        if (c->freq)
+          app_draw();
+        app_sub = c;
+        app_end = app_ms() + c->ms;
+        __DSB();
+        __ISB();
+        APP_HEADER->run(c->rec ? &rec_host : &app_host);
+        app_sub = NULL;
+      }
+      error = app_load(app_file);
+    } else
+      app_draw();
+    if (!error) {
+      __DSB();
+      __ISB();
+      APP_HEADER->run(&app_host);
+    }
+  }
+  return error;
+}
+
 // Called from the sweep loop
 void app_run(void)
 {
   const freq_t direct_start = config.direct_start, direct_stop = config.direct_stop;
   const uint8_t direct = config.direct;
   const char *error;
+  bool kept = false;
   *APP_SAVED = setting;
   ui_mode = UI_BROWSER;                               // full screen: the tuning code draws nothing
   app_action = APP_START;
   app_path = APP_AUTO;
-  while ((error = app_load()) == NULL) {
-    if (app_action == APP_START)
+  while ((error = app_load(app_file)) == NULL) {
+    app_flags = APP_HEADER->flags;
+    if (app_flags & APP_CALLS) {                      // the memory of the traces is for the app
+      kept = true;
+      app_card(APP_TRACES, measured, sizeof measured, true);
+      memset(measured, 0, sizeof measured);
+    }
+    if (app_action == APP_START || app_action == APP_OTHER)
       app_first_frequency();
     else if (app_action == APP_FREQ)
       app_next_frequency();
@@ -344,9 +528,11 @@ void app_run(void)
     __DSB();
     __ISB();
     APP_HEADER->run(&app_host);
+    if ((error = app_calls()) != NULL)
+      break;
     while (!app_stop())                               // it ended by itself: its text stays
       app_sleep(20);
-    if (app_action != APP_FREQ && app_action != APP_PATH)
+    if (app_action == APP_STOP)
       break;
   }
   if (error) {
@@ -359,6 +545,8 @@ void app_run(void)
   fwu_load_code();
 #endif
   setting = *APP_SAVED;
+  if (kept && app_card(APP_TRACES, measured, sizeof measured, false) != sizeof measured)
+    memset(setting.stored, 0, sizeof setting.stored);
   config.direct = direct;
   config.direct_start = direct_start;
   config.direct_stop = direct_stop;

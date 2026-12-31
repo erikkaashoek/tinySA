@@ -3408,7 +3408,12 @@ static void VNAShell_executeLine(char *line)
 #ifdef __APPS__
     // A command ends a running decoder and waits until the settings are back. Not capture and text, nor the commands that
     // do not use the radio: touch and release, version
-    while (app_running && !(cmd_flag & (CMD_RUN_IN_UI | CMD_DISK_OK))) {
+    for (int wait = 4000; app_running && !(cmd_flag & (CMD_RUN_IN_UI | CMD_DISK_OK)); wait--) {
+      if (!wait) {                                        // 20 s, as below: it waits for the end of a touch
+        shell_direct_cmd = false;
+        shell_printf("Command timeout" VNA_SHELL_NEWLINE_STR VNA_SHELL_PROMPT_STR);
+        return;
+      }
       chSysLock();
       operation_requested |= OP_CONSOLE;
       chSysUnlock();
@@ -3452,7 +3457,9 @@ static void VNAShell_executeLine(char *line)
       shell_printf(VNA_SHELL_PROMPT_STR);
       if (dirty)
         settings_changed = true;
-#ifdef __USE_USB_MSC__
+#ifdef __APPS__
+      if (settings_changed && !msc_disk_mode && !app_running) { // a decoder would end, it sets dirty itself
+#elif defined(__USE_USB_MSC__)
       if (settings_changed && !msc_disk_mode) {
 #else
       if (settings_changed) {
