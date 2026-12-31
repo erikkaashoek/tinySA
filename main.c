@@ -391,6 +391,11 @@ static THD_FUNCTION(Thread1, arg)
     // Process UI inputs
     if (!(sweep_mode & SWEEP_SELFTEST))
       ui_process();
+#ifdef __APPS__
+    // From the file browser or the shell. Called from lowest level to save stack space
+    if (app_running)
+      app_run();
+#endif
     // Process collected data, calculate trace coordinates and plot only if scan
     // completed
     if (completed) {
@@ -424,6 +429,10 @@ static THD_FUNCTION(Thread1, arg)
     }
 #endif // __USE_RTC__
 
+#ifdef __LIMITS__
+    if (dirty && (sweep_mode & SWEEP_ENABLE))
+      limits_update();                      // a TABLE trace follows a new frequency range at once, not after the sweep
+#endif
     // plot trace and other indications as raster
     draw_all(completed);  // flush markmap only if scan completed to prevent
                           // remaining traces
@@ -490,6 +499,20 @@ int shell_printf(const char *fmt, ...)
   va_end(ap);
   return formatted_bytes;
 }
+
+#ifdef __APPS__
+// Output that does not wait for a PC that has stopped reading: that costs 100 ms once, then the text is dropped at once
+// until the PC reads again. Not with chnWriteTimeout(): the USB driver has no functions with a time-out, they are NULL
+void shell_write(const char *text)
+{
+  static systime_t wait = MS2ST(100);
+  const size_t n = strlen(text);
+  if (shell_stream != (BaseSequentialStream *)&SDU1)
+    streamWrite(shell_stream, (const uint8_t *)text, n);
+  else if (shell_check_connect())
+    wait = obqWriteTimeout(&SDU1.obqueue, (const uint8_t *)text, n, wait) == n ? MS2ST(100) : TIME_IMMEDIATE;
+}
+#endif
 
 // Shell commands output
 int usage_printf(const char *fmt, ...)
@@ -1483,6 +1506,16 @@ VNA_SHELL_FUNCTION(cmd_usbdisk)
     chSysUnlock();
   } else if (m == 0 && msc_disk_mode)
     msc_exit_request = true;
+}
+#endif
+
+#ifdef __APPS__
+// Run a decoder or emulator of the folder APPS on the SD card (app.c): its lines come after the prompt, until the next
+// command. Without a file it only ends the running one, as every command
+VNA_SHELL_FUNCTION(cmd_decode)
+{
+  if (argc)
+    app_console_start(argv[0], argc > 1 ? my_atoui(argv[1]) : 0);
 }
 #endif
 
@@ -3017,6 +3050,9 @@ static const VNAShellCommand commands[] =
 #ifdef __USE_USB_MSC__
     { "usbdisk",   cmd_usbdisk,   CMD_DISK_OK },
 #endif
+#ifdef __APPS__
+    { "decode",    cmd_decode,    CMD_WAIT_MUTEX | CMD_UI_ON },
+#endif
 #ifdef __SD_FIRMWARE_UPDATE__
     { "fwupdate",  cmd_fwupdate,  CMD_WAIT_MUTEX },
 #endif
@@ -3369,6 +3405,21 @@ static void VNAShell_executeLine(char *line)
       shell_printf("keypad active" VNA_SHELL_NEWLINE_STR VNA_SHELL_PROMPT_STR);
       return;
     }
+#ifdef __APPS__
+    // A command ends a running decoder and waits until the settings are back. Not capture and text, nor the commands that
+    // do not use the radio: touch and release, version
+    for (int wait = 4000; app_running && !(cmd_flag & (CMD_RUN_IN_UI | CMD_DISK_OK)); wait--) {
+      if (!wait) {                                        // 20 s, as below: it waits for the end of a touch
+        shell_direct_cmd = false;
+        shell_printf("Command timeout" VNA_SHELL_NEWLINE_STR VNA_SHELL_PROMPT_STR);
+        return;
+      }
+      chSysLock();
+      operation_requested |= OP_CONSOLE;
+      chSysUnlock();
+      chThdSleepMilliseconds(5);
+    }
+#endif
     if (cmd_flag & CMD_WAIT_MUTEX) {
       chSysLock();
       shell_function_flags = cmd_flag;
@@ -3406,7 +3457,9 @@ static void VNAShell_executeLine(char *line)
       shell_printf(VNA_SHELL_PROMPT_STR);
       if (dirty)
         settings_changed = true;
-#ifdef __USE_USB_MSC__
+#ifdef __APPS__
+      if (settings_changed && !msc_disk_mode && !app_running) { // a decoder would end, it sets dirty itself
+#elif defined(__USE_USB_MSC__)
       if (settings_changed && !msc_disk_mode) {
 #else
       if (settings_changed) {

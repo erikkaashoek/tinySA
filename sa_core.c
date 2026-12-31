@@ -1619,8 +1619,7 @@ void limits_update(void)
     redraw = true;
   }
   if (redraw) {
-    plot_into_index(measured);
-    draw_all(true);
+    plot_into_index(measured);          // no draw_all() here, from perform() it needs too much stack: the sweep loop draws
   }
 }
 #endif

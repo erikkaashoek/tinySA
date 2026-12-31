@@ -1546,6 +1546,9 @@ enum {
   KM_DIRECT_START,
   KM_DIRECT_STOP,
   KM_OVERCLOCK,
+#ifdef __APPS__
+  KM_APP_FREQ,
+#endif
 #ifdef __USE_RTC__
   KM_RTC_DATE,
   KM_RTC_TIME,
@@ -1644,6 +1647,9 @@ static const struct {
 [KM_DIRECT_START] = {keypads_freq        , "DIRECT\nSTART"}, // KM_DIRECT_START
 [KM_DIRECT_STOP]  = {keypads_freq        , "DIRECT\nSTOP"}, // KM_DIRECT_STOP
 [KM_OVERCLOCK]       = {keypads_freq        , "OVERCLOCK"},       // KM_OVERCLOCK
+#ifdef __APPS__
+[KM_APP_FREQ]     = {keypads_freq        , "FREQ"},
+#endif
 #ifdef __USE_RTC__
 [KM_RTC_DATE]     = {keypads_positive    , "SET DATE\n YYMMDD"}, // Date
 [KM_RTC_TIME]     = {keypads_positive    , "SET TIME\n HHMMSS"}, // Time
@@ -4555,6 +4561,9 @@ enum {
 #ifdef __BANDS__
   FMT_BND_FILE,
 #endif
+#ifdef __APPS__
+  FMT_APP_FILE,
+#endif
 };
 
 // Save file extension
@@ -4569,6 +4578,9 @@ static const char *file_ext[] = {
   [FMT_PRS_FILE] = "prs",
   [FMT_TBL_FILE] = "tbl",
   [FMT_BND_FILE] = "bnd",
+#ifdef __APPS__
+  [FMT_APP_FILE] = "app",
+#endif
 };
 
 #ifdef __SD_FILE_BROWSER__
@@ -4807,6 +4819,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_sd_icon_save_traces_acb)
   config_save();
 }
 
+#ifdef __APPS__
+#include "app.c"
+#endif
 #ifdef __SD_FILE_BROWSER__
 #include "vna_browser.c"
 #endif
@@ -4944,6 +4959,9 @@ const menuitem_t  menu_lowoutputmode[] = {
   { MT_FORM | MT_KEYPAD,  KM_EXT_GAIN,            "EXTERNAL GAIN: %s",   "-100..+100"},
 #ifdef TINYSA4
   { MT_FORM | MT_ADV_CALLBACK,  255, "OUTPUT: %s",     menu_lowoutput_settings_acb},
+#endif
+#ifdef __APPS__
+  { MT_FORM | MT_CALLBACK, FMT_APP_FILE,        "EMULATE",          menu_sdcard_browse_cb},
 #endif
   { MT_FORM | MT_SUBMENU,  0,                   "PRESET",           menu_load_preset},
   { MT_FORM | MT_CANCEL,   0,                   "MODE",             NULL },
@@ -5535,6 +5553,9 @@ static const menuitem_t menu_measure2[] = {
 #endif
 #ifdef __NOISE_FIGURE__
 { MT_SUBMENU | MT_LOW,          0,            "NOISE\nFIGURE",    menu_measure_noise_figure},
+#endif
+#ifdef __APPS__
+  { MT_CALLBACK | MT_LOW,       FMT_APP_FILE, "DECODE",         menu_sdcard_browse_cb},
 #endif
 //#ifdef __BANDS__
 //{ MT_ADV_CALLBACK,            M_BANDS,          "MULTI\nBAND",    menu_measure_acb},
@@ -6429,6 +6450,12 @@ set_numeric_value(void)
     config_save();
     set_freq_boundaries();
     break;
+#ifdef __APPS__
+  case KM_APP_FREQ:
+    if (uistat.freq_value)              // only a unit entered: no change
+      app_freq = uistat.freq_value;
+    break;
+#endif
   case KM_DIRECT_START:
     config.direct_start = uistat.freq_value;
     config_save();

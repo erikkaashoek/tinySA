@@ -1,3 +1,10 @@
+V1.5006 2026-12-31 For all tinySA models
+- New: MEASURE > MORE > DECODE shows the messages of wireless devices: weather sensors, remotes, switches, tyre sensors, energy meters, alarm sensors, weather balloons, ships and many more. The decoders are files on the SD card: copy the folder APPS of tinySA-apps.zip to the card. See https://tinysa.org/wiki/pmwiki.php?n=TinySA4.Decoders (Ultra only)
+- New: DECODE > TOOLS > Survey listens for hours and makes a list of all devices around you, with the decoder for each of them. Identify tells what kind of device is sending, and Record saves the signal of an unknown device on the SD card for others to look at (Ultra only)
+- New: EMULATE in LOW OUTPUT mode sends the messages of made-up devices, to test a decoder. Use a cable, never an antenna (Ultra only)
+- Console: the new command "decode {file} {frequency}" starts a decoder from the SD card and sends the received messages to the PC (Ultra only)
+- TRACE: with a TABLE in a trace, a change of the frequency range used nearly all free memory and could in the worst case crash the tinySA
+
 V1.4418 2026-12-27 For all tinySA models
 - Wide sweeps with few SWEEP POINTS or a small RBW no longer miss signals: from 0 to 6 GHz with 100 points or less, or with an RBW of 30 kHz or less, signals could be missing or much too low (Ultra only)
 - MEASURE > AM now shows the right modulation depth for strong signals. Above about -45 dBm 30 % could show as 40 %, 100 % as 167 %, or no depth was shown (Ultra only)
